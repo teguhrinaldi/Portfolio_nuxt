@@ -13,8 +13,10 @@ type WorldUi = {
 	cells: number;
 	showLink: boolean;
 	dim: number;
+	await: boolean;
 };
-defineProps<{ world: WorldUi; labelText: string; loadingText: string; totalCells: number }>();
+defineProps<{ world: WorldUi; labelText: string; loadingText: string; totalCells: number; link: string }>();
+const emit = defineEmits<{ (e: 'opened'): void; (e: 'stay'): void }>();
 
 const whisperRef = ref<HTMLElement | null>(null);
 const labelRef = ref<HTMLElement | null>(null);
@@ -41,11 +43,23 @@ defineExpose({ whisper: whisperRef, label: labelRef, tvBubble: tvBubbleRef });
 
 		<Transition name="aw-cover">
 			<div v-if="world.cover" class="aw-cover" role="status" aria-live="polite" data-testid="aw-cover">
-				<p class="aw-loading">{{ loadingText }}</p>
+				<p class="aw-loading">{{ world.await ? 'THE PORTAL IS OPEN' : loadingText }}</p>
 				<div class="aw-film" aria-hidden="true">
 					<span v-for="i in totalCells" :key="i" class="aw-cell" :class="{ 'is-on': i <= world.cells }" />
 				</div>
-				<p class="aw-dest" :class="{ 'is-shown': world.showLink }">{{ labelText }} <span aria-hidden="true">↗</span></p>
+				<!-- browser memblokir tab baru otomatis → pengguna membuka lewat tautan (tab baru), atau tetap di panggung -->
+				<a
+					v-if="world.await"
+					class="aw-dest is-shown is-link"
+					:href="link"
+					target="_blank"
+					rel="noopener"
+					data-testid="aw-open"
+					@click="emit('opened')"
+				>{{ labelText }} <span aria-hidden="true">↗</span></a>
+				<p v-else class="aw-dest" :class="{ 'is-shown': world.showLink }">{{ labelText }} <span aria-hidden="true">↗</span></p>
+				<p v-if="world.await" class="aw-hint">Opens in a new tab</p>
+				<button v-if="world.await" type="button" class="aw-stay" data-testid="aw-stay" @click="emit('stay')">← Stay on the stage</button>
 			</div>
 		</Transition>
 	</div>
@@ -234,6 +248,62 @@ defineExpose({ whisper: whisperRef, label: labelRef, tvBubble: tvBubbleRef });
 	transform: none;
 }
 
+.aw-dest.is-link {
+	text-decoration: none;
+	padding: 6px 30px 10px;
+	border-radius: 999px;
+	border: 2px solid rgba(255, 106, 26, 0.55);
+	box-shadow: 0 0 40px rgba(255, 106, 26, 0.22);
+	transition:
+		border-color 0.2s,
+		box-shadow 0.2s,
+		background-color 0.2s;
+	animation: aw-portal 1.8s ease-in-out infinite;
+}
+
+.aw-dest.is-link:hover,
+.aw-dest.is-link:focus-visible {
+	border-color: #ff6a1a;
+	background: rgba(255, 106, 26, 0.12);
+	box-shadow: 0 0 60px rgba(255, 106, 26, 0.45);
+	outline: none;
+}
+
+@keyframes aw-portal {
+	50% {
+		box-shadow: 0 0 64px rgba(255, 106, 26, 0.4);
+	}
+}
+
+.aw-hint {
+	margin: -8px 0 0;
+	font-family: 'JetBrains Mono', ui-monospace, monospace;
+	font-size: 12px;
+	letter-spacing: 0.2em;
+	text-transform: uppercase;
+	color: rgba(242, 242, 242, 0.5);
+}
+
+.aw-stay {
+	margin-top: 6px;
+	padding: 9px 18px;
+	border-radius: 999px;
+	border: 1.5px solid rgba(201, 134, 74, 0.45);
+	background: transparent;
+	color: #c9864a;
+	font-family: 'JetBrains Mono', ui-monospace, monospace;
+	font-size: 12.5px;
+	letter-spacing: 0.14em;
+	cursor: pointer;
+}
+
+.aw-stay:hover,
+.aw-stay:focus-visible {
+	border-color: #ff6a1a;
+	color: #ff6a1a;
+	outline: none;
+}
+
 .aw-cover-enter-active,
 .aw-cover-leave-active {
 	transition: opacity 0.45s ease;
@@ -246,7 +316,8 @@ defineExpose({ whisper: whisperRef, label: labelRef, tvBubble: tvBubbleRef });
 
 @media (prefers-reduced-motion: reduce) {
 	.aw-whisper-bubble,
-	.aw-tvbubble-inner {
+	.aw-tvbubble-inner,
+	.aw-dest.is-link {
 		animation: none;
 	}
 }

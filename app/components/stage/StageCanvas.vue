@@ -60,11 +60,14 @@ type UiState = {
 		cells: number;
 		showLink: boolean;
 		dim: number;
+		await: boolean;
 	};
 };
 // Another World: link tujuan diambil dari data yang sudah ada (papan sosial "oddlyrinaldi")
 const OTHER_WORLD_LINK = DATA.CONTACT.socials.find((x: { label: string }) => x.label === 'oddlyrinaldi')?.url ?? '';
 const AW_TEXT = { label: 'oddlyrinaldi', loading: 'OPENING ANOTHER WORLD…', cells: 10 };
+// jeda sebelum menganggap tab baru terbuka di latar belakang (tab ini masih terlihat) → Return
+const AW_TAB_GRACE_MS = 1500;
 const ui = reactive(createUiState() as UiState);
 
 const sectionRef = ref<HTMLElement | null>(null);
@@ -89,7 +92,8 @@ const totalChars = computed(() =>
 	(ui.bubble?.lines ?? []).reduce((n, line) => n + line.reduce((m, s) => m + Array.from(s.text).length, 0), 0),
 );
 const navReady = computed(() => !!ui.bubble && !ui.bubble.closing && typed.value >= totalChars.value);
-const showSkip = computed(() => !done.value || ui.transitioning);
+// layar "THE PORTAL IS OPEN" menunggu klik pengguna: Skip tidak relevan
+const showSkip = computed(() => (!done.value || ui.transitioning) && !ui.world.await);
 const showBack = computed(() => ui.back && ui.section === 'about' && !ui.transitioning);
 
 // Selama kursor/fokus ada di bubble navigasi, posisinya dibekukan agar tombol tidak bergeser saat diklik
@@ -109,6 +113,8 @@ const h = {
 	product: null as null | ((action: string, v?: boolean) => void),
 	email: null as null | (() => void),
 	worldHover: null as null | ((on: boolean, kind: 'pointer' | 'focus') => void),
+	worldOpened: null as null | (() => void),
+	worldStay: null as null | (() => void),
 };
 function onWorldHover(on: boolean, kind: 'pointer' | 'focus') {
 	h.worldHover?.(on, kind);
@@ -400,7 +406,7 @@ onMounted(async () => {
 		} else if (name === 'accent') {
 			fxState.pointUntil = t + 2.6;
 			popFx(pointAccentRef.value?.firstElementChild, 2600);
-		} else if (captureMode && (name === 'openLink' || name === 'assign' || name === 'mailto' || name === 'download')) {
+		} else if (captureMode && (name === 'openLink' || name === 'openWorld' || name === 'mailto' || name === 'download')) {
 			// mode capture video: navigasi eksternal / unduhan tidak dijalankan
 			console.info('[capture] skipped', name);
 		} else if (name === 'openLink' && data.url) {
@@ -412,8 +418,18 @@ onMounted(async () => {
 					/* abaikan */
 				}
 			}
-		} else if (name === 'assign' && data.url) {
-			window.location.assign(data.url);
+		} else if (name === 'openWorld' && data.url) {
+			// Another World: tab baru — tab portofolio tetap; Return diputar saat pengguna kembali ke tab ini.
+			// Browser memblokir window.open tanpa klik baru-baru ini (animasi ±14 dtk) → tombol di layar loading.
+			const w = window.open(data.url, '_blank');
+			if (w) {
+				try {
+					w.opener = null;
+				} catch {
+					/* abaikan */
+				}
+				watchWorldTab();
+			} else ui.world.await = true;
 		} else if (name === 'mailto' && data.email) {
 			window.location.href = `mailto:${data.email}`;
 		} else if (name === 'download' && data.url) {
@@ -549,6 +565,25 @@ onMounted(async () => {
 	const onPageShow = (e: PageTransitionEvent) => {
 		const ret = readReturnMarker();
 		if (e.persisted && ret) void playReturn(ret);
+	};
+	// tab baru terbuka di belakang (tab ini tetap terlihat) → langsung kembali ke panggung
+	function returnNow() {
+		if (!director || director.worldMode !== 'gone') return;
+		const ret = readReturnMarker();
+		if (ret) void playReturn(ret);
+	}
+	function watchWorldTab() {
+		window.setTimeout(() => {
+			if (document.visibilityState === 'visible') returnNow();
+		}, AW_TAB_GRACE_MS);
+	}
+	h.worldOpened = () => {
+		ui.world.await = false;
+		watchWorldTab();
+	};
+	h.worldStay = () => {
+		ui.world.await = false;
+		returnNow();
 	};
 	const onVisibleReturn = () => {
 		if (document.visibilityState !== 'visible' || !director || director.worldMode !== 'gone') return;
@@ -1139,6 +1174,9 @@ onBeforeUnmount(() => {
 				:label-text="AW_TEXT.label"
 				:loading-text="AW_TEXT.loading"
 				:total-cells="AW_TEXT.cells"
+				:link="OTHER_WORLD_LINK"
+				@opened="h.worldOpened?.()"
+				@stay="h.worldStay?.()"
 			/>
 
 			<Transition name="sc-back">

@@ -157,7 +157,9 @@ export function createProductsSet(options = {}) {
   let visibleAny = false;
   function update(dt, t) {
     now += dt;
-    const nt = now, active = hovered >= 0 ? hovered : focused;
+    // TV yang difokus selalu yang diputar; hover hanya pratinjau saat belum ada yang difokus
+    // (dulu hover menang: setelah kamera pindah ke TV pilihan, kursor berada di atas TV lain → video yang salah diputar)
+    const nt = now, active = focused >= 0 ? focused : hovered;
     visibleAny = false;
     tvs.forEach((tv, i) => {
       const c = i % L.cols, r = Math.floor(i / L.cols);

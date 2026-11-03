@@ -853,7 +853,7 @@ export function createCharacter(options = {}) {
     obj.scale.setScalar((opt && opt.scale) || sl.scale);
     const r = (opt && opt.rot) || sl.rot || [0, 0, 0]; obj.rotation.set(r[0], r[1], r[2]);
     if (sl.side) fitGrip(obj, sl.side);
-    if (sl.chest) fitChest(obj);
+    if (sl.chest && !(opt && opt.noFit)) fitChest(obj); else if (sl.chest) chestObj = obj;
   }
   // keepWorld: lepas ke scene dengan posisi/rotasi dunia yang sama (helm terlempar, pesawat & resume dilempar)
   function detach(obj, keepWorld) {
@@ -912,42 +912,135 @@ export function createCharacter(options = {}) {
   let chestObj = null;
   const CHEST = { stepY: 0.02, maxY: 0.4, stepZ: 0.02, maxZ: 0.4, sample: 5, shrink: -0.004 };
   const isUnder = (o, anc) => { for (let p = o; p; p = p.parent) if (p === anc) return true; return false; };
+  // hasil fit bergantung hanya pada geometri objek, rig & pose gendong (konstan) → disimpan per objek & posisi awal
+  const chestCache = new WeakMap();
+  // Fit sinkron (dipakai attach biasa): cache → atau jalankan job sampai selesai dalam satu panggilan.
   function fitChest(obj) {
     chestObj = obj;
+    const key = posKey(obj.position);
+    const hit = chestCache.get(obj);
+    if (hit && (hit.key === key || hit.fittedKey === key)) {
+      obj.position.fromArray(hit.fitted);
+      chestFit = hit.fit;
+      return;
+    }
+    const job = chestFitJob(obj);
+    job.step(Infinity);
+    obj.position.fromArray(job.finish());
+  }
+  const posKey = (p) => p.toArray().map((x) => x.toFixed(4)).join(',');
+  // Job fit yang bisa dicicil per frame (Another World: kucing melompat ke pelukan tanpa frame macet).
+  // Dipanggil saat obj SUDAH terpasang di slot chest; semua matriks & sampel diambil saat itu (snapshot),
+  // jadi obj boleh langsung dilepas lagi. step(ms) mengerjakan sebagian verteks; finish() → posisi lokal hasil fit.
+  function chestFitJob(obj) {
+    const key = posKey(obj.position);
     const P = idlePose(0); carryArms(P, 1, 1); applyPose(P);
     group.updateWorldMatrix(true, true);
     const body = [];
     torso.traverse((m) => { if (m.isMesh && !isUnder(m, head)) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); body.push({ m, inv: new THREE.Matrix4().copy(m.matrixWorld).invert(), bb: m.geometry.boundingBox.clone().expandByScalar(CHEST.shrink) }); } });
     // verteks objek (sampel) dalam ruang lokal objek
     obj.updateMatrixWorld(true);
-    const objInv = new THREE.Matrix4().copy(obj.matrixWorld).invert(), local = [];
+    const objW = obj.matrixWorld.clone(), parentW = obj.parent.matrixWorld.clone();
+    const objInv = new THREE.Matrix4().copy(objW).invert(), local = [];
     obj.traverse((m) => {
       if (!m.isMesh || !m.visible) return;
       const pa = m.geometry.attributes.position;
       for (let i = 0; i < pa.count; i += CHEST.sample) local.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(m.matrixWorld).applyMatrix4(objInv));
     });
-    const base = obj.position.clone(), w = new THREE.Vector3(), lp = new THREE.Vector3();
-    const insideCount = () => {
-      obj.updateMatrixWorld(true);
-      let n = 0;
-      for (const v of local) {
-        w.copy(v).applyMatrix4(obj.matrixWorld);
-        for (const b of body) if (b.bb.containsPoint(lp.copy(w).applyMatrix4(b.inv))) { n++; break; }
+    const base = obj.position.clone();
+    // Kandidat geser (dy, dz) di ruang parent (torso) = translasi linear di ruang tiap mesh: q = q0 + A·d.
+    // Daripada menguji tiap kandidat × verteks × mesh (dulu satu frame macet ±4 dtk saat kucing melompat),
+    // tiap pasangan verteks–mesh "merasterisasi" sel kandidat yang membuatnya masuk mesh (per baris dy, interval dz).
+    const dys = [], dzs = [];
+    for (let dy = 0; dy <= CHEST.maxY + 1e-6; dy += CHEST.stepY) dys.push(dy);
+    for (let dz = 0; dz <= CHEST.maxZ + 1e-6; dz += CHEST.stepZ) dzs.push(dz);
+    const ny = dys.length, nz = dzs.length, count = new Int32Array(ny * nz), stamp = new Int32Array(ny * nz);
+    const tmp = new THREE.Matrix4(), w = new THREE.Vector3(), q = new THREE.Vector3();
+    // verteks di ruang parent (sekali) + kotak tiap mesh di ruang parent → penolakan murah sebelum transformasi tepat
+    const pInv = new THREE.Matrix4().copy(parentW).invert(), pv = new Float32Array(local.length * 3);
+    local.forEach((v, i) => { w.copy(v).applyMatrix4(objW).applyMatrix4(pInv); pv[i * 3] = w.x; pv[i * 3 + 1] = w.y; pv[i * 3 + 2] = w.z; });
+    const lin = body.map((b) => {
+      const pb = new THREE.Box3().copy(b.bb).applyMatrix4(tmp.multiplyMatrices(pInv, b.m.matrixWorld));
+      const e = tmp.multiplyMatrices(b.inv, parentW).elements;
+      // kolom sumbu y & z parent di ruang mesh; ph = kotak mesh di ruang parent
+      return { inv: b.inv, mn: b.bb.min, mx: b.bb.max, y: [e[4], e[5], e[6]], z: [e[8], e[9], e[10]], ph: pb };
+    });
+    const c = [0, 0, 0], lo3 = ['x', 'y', 'z'];
+    const reachY = dys[ny - 1], reachZ = dzs[nz - 1];
+    const insideAt = (L, dy, dz) => {
+      for (let a = 0; a < 3; a++) {
+        const v = c[a] + L.y[a] * dy + L.z[a] * dz;
+        if (v < L.mn[lo3[a]] || v > L.mx[lo3[a]]) return false;
       }
-      return n;
+      return true;
     };
-    const cands = [];
-    for (let dy = 0; dy <= CHEST.maxY + 1e-6; dy += CHEST.stepY) for (let dz = 0; dz <= CHEST.maxZ + 1e-6; dz += CHEST.stepZ) cands.push([dy, dz]);
-    cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
-    let best = null;
-    for (const [dy, dz] of cands) {
-      obj.position.set(base.x, base.y + dy, base.z + dz);
-      const n = insideCount();
-      if (!best || n < best.n) best = { n, dy, dz };
-      if (n === 0) break;
+    function vertex(vi) {
+      const v = local[vi], id = vi + 1, px = pv[vi * 3], py = pv[vi * 3 + 1], pz = pv[vi * 3 + 2];
+      let wDone = false;
+      for (const L of lin) {
+        // titik bergeser [0, reachY] di y & [0, reachZ] di z (ruang parent): di luar kotak mesh → lewati
+        const h = L.ph;
+        if (px < h.min.x || px > h.max.x || py + reachY < h.min.y || py > h.max.y || pz + reachZ < h.min.z || pz > h.max.z) continue;
+        if (!wDone) { w.copy(v).applyMatrix4(objW); wDone = true; }
+        q.copy(w).applyMatrix4(L.inv); c[0] = q.x; c[1] = q.y; c[2] = q.z;
+        // jangkauan q untuk seluruh kandidat tidak menyentuh kotak mesh → lewati pasangan ini
+        let far = false;
+        for (let a = 0; a < 3 && !far; a++) {
+          const ry = L.y[a] * reachY, rz = L.z[a] * reachZ;
+          const qmin = c[a] + Math.min(0, ry) + Math.min(0, rz), qmax = c[a] + Math.max(0, ry) + Math.max(0, rz);
+          if (qmax < L.mn[lo3[a]] || qmin > L.mx[lo3[a]]) far = true;
+        }
+        if (far) continue;
+        for (let iy = 0; iy < ny; iy++) {
+          const dy = dys[iy];
+          let lo = 0, hi = reachZ, ok = true;
+          for (let a = 0; a < 3 && ok; a++) {
+            const k = c[a] + L.y[a] * dy, zc = L.z[a], mn = L.mn[lo3[a]], mx = L.mx[lo3[a]];
+            if (Math.abs(zc) < 1e-9) { if (k < mn || k > mx) ok = false; continue; }
+            let t0 = (mn - k) / zc, t1 = (mx - k) / zc;
+            if (t0 > t1) { const t = t0; t0 = t1; t1 = t; }
+            if (t0 > lo) lo = t0;
+            if (t1 < hi) hi = t1;
+            if (lo > hi + 1e-6) ok = false;
+          }
+          if (!ok) continue;
+          // rentang sel perkiraan ±1, lalu uji tepat (sama dengan pengujian per kandidat)
+          const i0 = Math.max(0, Math.floor(lo / CHEST.stepZ) - 1), i1 = Math.min(nz - 1, Math.ceil(hi / CHEST.stepZ) + 1);
+          for (let iz = i0; iz <= i1; iz++) {
+            const cell = iy * nz + iz;
+            if (stamp[cell] === id || !insideAt(L, dy, dzs[iz])) continue;
+            stamp[cell] = id; count[cell]++;
+          }
+        }
+      }
     }
-    obj.position.set(base.x, base.y + best.dy, base.z + best.dz);
-    chestFit = { inside: best.n, dy: best.dy, dz: best.dz, samples: local.length };
+    let next = 0;
+    return {
+      step(budgetMs) {
+        const t0 = performance.now();
+        while (next < local.length) {
+          vertex(next++);
+          if ((next & 63) === 0 && performance.now() - t0 > budgetMs) break;
+        }
+        return next >= local.length;
+      },
+      get done() { return next >= local.length; },
+      finish() {
+        const cands = [];
+        for (let iy = 0; iy < ny; iy++) for (let iz = 0; iz < nz; iz++) cands.push([dys[iy], dzs[iz], iy * nz + iz]);
+        cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+        let best = null;
+        for (const [dy, dz, cell] of cands) {
+          const n = count[cell];
+          if (!best || n < best.n) best = { n, dy, dz };
+          if (n === 0) break;
+        }
+        const fitted = [base.x, base.y + best.dy, base.z + best.dz];
+        chestFit = { inside: best.n, dy: best.dy, dz: best.dz, samples: local.length };
+        chestCache.set(obj, { key, fitted, fittedKey: fitted.map((x) => x.toFixed(4)).join(','), fit: chestFit });
+        return fitted;
+      }
+    };
   }
   let chestFit = null;
   // lengan memeluk ke depan dada (kanan/kiri bisa dipilih: dipakai juga saat melambai sambil menggendong)
@@ -1164,7 +1257,7 @@ export function createCharacter(options = {}) {
     play, stop, reset, update,
     get contactFoot() { return contact; },
     get actionTime() { return current ? (now - curStart) * curOpts.speed : -1; },
-    attach, detach, slotWorldPosition, on,
+    attach, detach, slotWorldPosition, on, chestFitJob,
     get carrying() { return chestObj; },
     get chestFit() { return chestFit; },
     gripInfo: (side) => grip[side] && { curl: grip[side].curl, thumb: grip[side].thumb.slice(), thumbGap: grip[side].thumbGap, thumbClear: grip[side].thumbClear, pos: grip[side].obj.position.toArray() },

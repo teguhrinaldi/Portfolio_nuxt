@@ -17,6 +17,6 @@ export function createUiState() {
     contact: { title: false, email: false, footer: false, instant: true },
     resume: null,              // { name, done }
     // Another World: level glitch (untuk tombol), bisikan kecil, label & bubble dari TV, layar loading
-    world: { level: 0, whisper: null, label: false, tvBubble: null, cover: false, cells: 0, showLink: false, dim: 0 }
+    world: { level: 0, whisper: null, label: false, tvBubble: null, cover: false, cells: 0, showLink: false, dim: 0, await: false }
   };
 }

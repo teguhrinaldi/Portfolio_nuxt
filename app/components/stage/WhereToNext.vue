@@ -30,7 +30,7 @@ const visibleItems = () => props.items.filter((it) => it.id !== props.current);
 			:tabindex="ready ? 0 : -1"
 			:aria-disabled="!ready || pressedId !== null"
 			:data-testid="`nav-${item.id}`"
-			:aria-label="item.id === 'world' ? 'Move to another world (opens oddlyrinaldi)' : undefined"
+			:aria-label="item.id === 'world' ? 'Move to another world (opens oddlyrinaldi in a new tab)' : undefined"
 			:style="item.id === 'world' ? { transitionDelay: ready ? `${i * 55}ms` : '0ms', '--g': String(glitch || 0) } : { transitionDelay: ready ? `${i * 55}ms` : '0ms' }"
 			@click="emit('choose', item.id)"
 			@pointerenter="item.id === 'world' && emit('worldHover', true, 'pointer')"

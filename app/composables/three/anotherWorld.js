@@ -39,6 +39,7 @@ export const AW_PORTAL = {
   swirl: [0.7, 0.9],
   ready: 2.2,             // menghadap TV + "Ready? Hold on tight!"
   catLeap: 2.8, catLeapDur: 0.7, catLeapHeight: 1.1,
+  fitBudgetMs: 6,          // anggaran per frame untuk mencari posisi kucing di pelukan (dicicil, tanpa frame macet)
   enter: 3.9              // mulai D3 (masuk ke TV)
 };
 // ---------- Masuk ke TV (detik sejak AW_PORTAL.enter) ----------
@@ -58,7 +59,7 @@ export const AW_LEAVE = {
   coverAt: 1.5, coverL: 0.15,
   cellsFrom: 2.1, cellsTo: 3.6, cells: 10,
   linkAt: 3.65,           // label besar "oddlyrinaldi ↗"
-  go: 3.9                 // location.assign(link)
+  go: 3.9                 // buka link di tab baru (tab portofolio tetap)
 };
 // ---------- Kembali (detik sejak Return dimulai) ----------
 export const AW_RETURN = {
@@ -93,7 +94,7 @@ export function createAnotherWorld(ctx) {
   let T = 0, fired = {}, section = 'main';
   let hover = null;             // { t, kind, stage }
   let phewUntil = -1, whisperId = 0;
-  let flight = null, catLeap = null, landSquash = null;
+  let flight = null, catLeap = null, catPrep = null, landSquash = null;
   const cleared = {};           // properti yang disingkirkan (untuk dikembalikan)
   let clock = 0;
   const once = (k, cond, fn) => { if (!fired[k] && cond) { fired[k] = true; fn(); } };
@@ -192,16 +193,24 @@ export function createAnotherWorld(ctx) {
     // posisi awal dunia
     scene.attach(cat.group);
     const fromPos = cat.group.getWorldPosition(V()), fromQ = cat.group.getWorldQuaternion(new THREE.Quaternion()), fromS = cat.group.getWorldScale(V()).x;
-    // hitung posisi akhir di slot chest: pasang dulu (fitChest) dengan pose 'carried', simpan transform lokal
+    // posisi akhir di slot chest: pasang sebentar dengan pose 'carried' & ambil snapshot fit (murah), lalu lepas lagi.
+    // Pencarian fit-nya dicicil beberapa frame (catPrep) — dulu dihitung sekaligus dan membekukan layar saat "Ready?".
     cat.setMode('carried', { instant: true }); cat.update(0, clock);
-    character.attach(cat.group, 'chest');
-    const local = { p: cat.group.position.clone(), q: cat.group.quaternion.clone(), s: cat.group.scale.x };
+    character.attach(cat.group, 'chest', { noFit: true });
+    const job = character.chestFitJob(cat.group);
+    const local = { p: null, q: cat.group.quaternion.clone(), s: cat.group.scale.x };
     const parent = cat.group.parent;
     character.detach(cat.group, true);   // lepas status chest (dipasang lagi saat mendarat), kembali ke scene
     cat.group.position.copy(fromPos); cat.group.quaternion.copy(fromQ); cat.group.scale.setScalar(fromS);
     cat.setMode('idle', { instant: true });
+    catPrep = { job, fromPos, fromQ, fromS, local, parent };
+  }
+  function stepCatPrep() {
+    if (!catPrep.job.step(AW_PORTAL.fitBudgetMs)) return;
+    const C = catPrep; catPrep = null;
+    C.local.p = new THREE.Vector3().fromArray(C.job.finish());
     cat.play('leap', { duration: AW_PORTAL.catLeapDur });
-    catLeap = { t: 0, fromPos, fromQ, fromS, local, parent, dur: ctx.reducedMotion ? 0.01 : AW_PORTAL.catLeapDur };
+    catLeap = { t: 0, fromPos: C.fromPos, fromQ: C.fromQ, fromS: C.fromS, local: C.local, parent: C.parent, dur: ctx.reducedMotion ? 0.01 : AW_PORTAL.catLeapDur };
   }
   const mW = new THREE.Matrix4(), tP = V(), tQ = new THREE.Quaternion(), tS = V();
   function stepCatLeap(dt) {
@@ -218,7 +227,7 @@ export function createAnotherWorld(ctx) {
     if (u >= 1) {
       catLeap = null;
       cat.setMode('carried', { instant: true }); cat.update(0, clock);
-      character.attach(cat.group, 'chest', { pos: L.local.p.toArray(), rot: [0, Math.PI / 2, 0], scale: L.local.s });
+      character.attach(cat.group, 'chest', { pos: L.local.p.toArray(), rot: [0, Math.PI / 2, 0], scale: L.local.s, noFit: true });
       cat.group.quaternion.copy(L.local.q);
       character.play('carry');
     }
@@ -273,7 +282,7 @@ export function createAnotherWorld(ctx) {
       ctx.say(AW_LINES.ready, { thenNav: false });
     });
     once('catLeap', T >= P.catLeap, () => { if (!cat.group.visible) { cat.group.visible = true; } startCatLeap(); });
-    once('enter', T >= P.enter && !catLeap, () => { mode = 'enter'; T = 0; fired = {}; });
+    once('enter', T >= P.enter && !catLeap && !catPrep, () => { mode = 'enter'; T = 0; fired = {}; });
   }
   function stepEnter() {
     const E = AW_ENTER;
@@ -323,10 +332,10 @@ export function createAnotherWorld(ctx) {
     }
     once('link', T >= D.linkAt, () => { ui.world.showLink = true; });
     once('go', T >= D.go, () => {
-      // penanda kepulangan, lalu pindah di tab yang sama (tombol Back browser membawa kembali)
+      // penanda kepulangan, lalu buka di tab baru; Return diputar saat pengguna kembali ke tab ini
       try { localStorage.setItem(AW_STORAGE_KEY, JSON.stringify({ returnFromAnotherWorld: true, section, at: Date.now() })); } catch { /* storage diblokir */ }
       mode = 'gone';
-      ctx.fx('assign', { url: ctx.link });
+      ctx.fx('openWorld', { url: ctx.link });
     });
   }
 
@@ -334,10 +343,10 @@ export function createAnotherWorld(ctx) {
   // Dipanggil setelah section yang tersimpan disiapkan (jumpTo) — memasang kondisi "masih di dalam TV" lalu bermain.
   function startReturn(savedSection) {
     section = savedSection || ctx.section();
-    flight = null; catLeap = null; hover = null;
+    flight = null; catLeap = null; catPrep = null; hover = null;
     ctx.setTransitioning(true);
     ctx.hideBubble(true);
-    whisper(null); ui.world.tvBubble = null; ui.world.label = false;
+    whisper(null); ui.world.tvBubble = null; ui.world.label = false; ui.world.await = false;
     clearProps(true);
     if (ctx.reducedMotion) {
       // tanpa lompatan & glitch: fade-in, karakter & kucing sudah di posisi section (jumpTo)
@@ -411,7 +420,7 @@ export function createAnotherWorld(ctx) {
     }
   }
   function finish() {
-    mode = 'idle'; flight = null; catLeap = null; landSquash = null;
+    mode = 'idle'; flight = null; catLeap = null; catPrep = null; landSquash = null;
     cg.scale.setScalar(1); ctx.freezeYaw(false);
     ui.world.cover = false; ui.world.tvBubble = null; ui.world.label = false; ui.world.level = 0;
     glitch.setLevel(0, { tween: 0.3 });
@@ -423,13 +432,14 @@ export function createAnotherWorld(ctx) {
   function skip() {
     if (mode === 'portal' || mode === 'enter' || mode === 'leave') {
       // pergi: langsung ke loading lalu pindah
+      catPrep = null;
       ui.world.tvBubble = null; ui.world.label = false;
       ui.world.cover = true; ui.world.cells = AW_LEAVE.cells; ui.world.showLink = true;
       mode = 'leave'; T = AW_LEAVE.go - 0.6; fired = { cam: true, cover: true, link: true };
       setLevel(0, 0.2);
     } else if (mode === 'return') {
       // pulang: langsung ke kondisi mendarat + "Where to next?"
-      flight = null; catLeap = null; landSquash = null;
+      flight = null; catLeap = null; catPrep = null; landSquash = null;
       if (cat.group.parent !== ctx.scene()) character.detach(cat.group, true);
       ctx.finishCatAt({ x: AW_PORTAL.center.x + AW_RETURN.catSpot.x, z: AW_RETURN.catSpot.z }, section === 'main');
       character.reset(); cg.scale.setScalar(1); ctx.freezeYaw(false);
@@ -454,6 +464,7 @@ export function createAnotherWorld(ctx) {
       else if (mode === 'leave') stepLeave();
       else stepReturn();
     }
+    if (catPrep) stepCatPrep();
     if (catLeap) stepCatLeap(dt);
     if (flight) stepFlight(dt);
     if (landSquash) {
