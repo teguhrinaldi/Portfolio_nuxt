@@ -14,9 +14,9 @@ npm run video:capture -- --clip=5 --no-build   # re-record only clip 5, then run
   advances the page exactly 1/fps per frame; each frame is screenshotted, downscaled with lanczos to 1920×1080, and saved per shot to
   `out/shots/`. The site runs with `?capture=1`: external navigation (`window.open`, `location.assign`,
   mailto, downloads) is a no-op, and the Skip button and scrollbar are hidden.
-- **script.js** — script for clips 1–7 + outro; the fake cursor moves along bezier curves and sends real pointer events.
+- **script.js** — script for clips 1–7 (outro card turned off: `OUTRO.enabled`); the fake cursor moves along bezier curves and sends real pointer events.
   Slow parts are cut by stopping the recording (no speed-up).
-- **cursor-overlay.js** — fake cursor, orange click ripples, lower-thirds, outro card (injected into the page).
+- **cursor-overlay.js** — fake cursor, orange click ripples, lower-thirds, outro card (injected into the page; not used at the moment).
 - **compose.mjs** — 0.35 s crossfade between shots, H.264 High yuv420p 60 fps CFR, `-crf 16 -preset slow -movflags +faststart`.
   Music is added only if `video/music.mp3` exists (use licensed music).
 

@@ -487,7 +487,7 @@ try {
 		closeShot();
 		if (ONLY_CLIP != null && clip.n >= ONLY_CLIP) break;
 	}
-	if (ONLY_CLIP == null || ONLY_CLIP === OUTRO.clip) {
+	if (OUTRO.enabled !== false && (ONLY_CLIP == null || ONLY_CLIP === OUTRO.clip)) {
 		api.clip(OUTRO.clip);
 		openShot('outro');
 		await api.outro();

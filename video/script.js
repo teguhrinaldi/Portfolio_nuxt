@@ -4,6 +4,7 @@
 export const VIEWPORT = { width: 1600, height: 900 };
 
 export const OUTRO = {
+	enabled: false, // kartu outro tidak dipakai di video (permintaan pemilik)
 	clip: 8,
 	seconds: 5.2,
 	name: 'Teguh Rinaldi',
