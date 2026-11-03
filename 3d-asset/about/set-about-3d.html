@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Set About 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#f4e6d8; --pill:rgba(40,24,16,.72); --pill-border:#5a3520; --accent:#ff6a1a; color-scheme:dark; }
+  html, body { margin:0; height:100%; }
+  body { background:#0b0706; color:var(--ink); font-family:"Outfit", system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; } #stage canvas { display:block; width:100%; height:100%; }
+  .controls { position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom, 0px)); display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; max-width:calc(100% - 36px); }
+  .controls button { font:inherit; font-size:14px; font-weight:500; color:var(--ink); background:var(--pill); border:1px solid var(--pill-border); border-radius:999px; padding:9px 18px; cursor:pointer; }
+  .controls button:hover { border-color:var(--accent); } .controls button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  body.noui .controls { display:none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="controls">
+  <button type="button" id="bFrame">Tirai &amp; lampu</button>
+  <button type="button" id="bContent">Konten About</button>
+  <button type="button" id="bAll">Putar ulang semua</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  // ?ui=0 sembunyikan tombol · ?autoplay=0 jangan langsung jalan · ?photo=/path/foto.jpg ganti foto billboard
+  // ?stage=0 sembunyikan panggung pratinjau (pakai panggung dari panggung-3d.html di project)
+  const params = new URLSearchParams(location.search);
+  if (params.get('ui') === '0') document.body.classList.add('noui');
+  const AUTOPLAY = params.get('autoplay') !== '0';
+  // Ganti dengan path foto di project Anda (folder public/ di Nuxt), atau pakai ?photo=/path/foto.jpg
+  const FOTO_PATH = '/poto_teguh1.png';   // ganti dengan foto halaman About Anda bila berbeda
+  // Billboard menyesuaikan proporsi foto: foto selalu tampil utuh, tidak terpotong.
+  const BILLBOARD_TINGGI_MAKS = 3.1;   // batas tinggi bingkai (unit scene)
+  const BILLBOARD_LEBAR_MAKS = 5.6;    // batas lebar bingkai (untuk foto landscape)
+  const BILLBOARD_BINGKAI = 0.16;      // tebal tepi bingkai di sekeliling foto
+  const PHOTO = params.get('photo') || FOTO_PATH;
+  const SHOW_STAGE = params.get('stage') !== '0';
+  const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof THREE === 'undefined') return;
+
+  // ---------- Renderer (sama dengan panggung-3d.html) ----------
+  const stageEl = document.getElementById('stage');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.95;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stageEl.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 100);
+  const LOOK = new THREE.Vector3(0, 2.05, 0);
+
+  // ---------- Tekstur & material ----------
+  const col = (h) => new THREE.Color(h).convertSRGBToLinear();
+  function canvasTex(size, draw, rep) {
+    const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); return t;
+  }
+  const fiber = canvasTex(256, (g, s) => {
+    const img = g.createImageData(s, s);
+    for (let i = 0; i < img.data.length; i += 4) { const v = 110 + Math.random() * 40; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+  }, 2);
+  const felt = (hex, o) => new THREE.MeshStandardMaterial(Object.assign({ color: col(hex), roughness: 0.95, bumpMap: fiber, bumpScale: 0.012 }, o || {}));
+  const M = {
+    curtain: felt(0x2b211d), fold: felt(0x221a17), rim: felt(0xe2702a, { roughness: 0.7 }),
+    copper: new THREE.MeshStandardMaterial({ color: col(0xd88a4e), roughness: 0.45, metalness: 0.35 }),
+    wood: felt(0xc98552, { roughness: 0.75 }), frame: felt(0x2e2522),     lamp: felt(0x2a2320), star: felt(0xd08a52, { roughness: 0.6 }),     stone: felt(0x332b27), floor: felt(0x0e0907, { roughness: 1 })
+  };
+
+  // ---------- Cahaya ----------
+  scene.add(new THREE.HemisphereLight(0xffd2b0, 0x140a06, 0.3));
+  const key = new THREE.DirectionalLight(0xffe2c8, 0.75); key.position.set(2.5, 7, 9); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -9, right: 9, top: 8, bottom: -2, near: 1, far: 30 });
+  key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03; scene.add(key);
+  const rimL = new THREE.DirectionalLight(0xff8a3a, 0.6); rimL.position.set(-8, 3, -6); scene.add(rimL);
+
+  function mesh(geo, mat, parent, pos, rot, scl, noShadow) {
+    const m = new THREE.Mesh(geo, mat);
+    if (pos) m.position.set(pos[0], pos[1], pos[2]); if (rot) m.rotation.set(rot[0], rot[1], rot[2]); if (scl) m.scale.set(scl[0], scl[1], scl[2]);
+    m.castShadow = !noShadow; m.receiveShadow = true; parent.add(m); return m;
+  }
+  const extrude = (shape, depth, bevel, seg) => {
+    const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: seg || 32 });
+    g.translate(0, 0, -depth / 2); return g;
+  };
+  function rectShape(x0, y0, x1, y1) { const s = new THREE.Shape(); s.moveTo(x0, y0); s.lineTo(x1, y0); s.lineTo(x1, y1); s.lineTo(x0, y1); s.closePath(); return s; }
+  function roundRect(w, h, r) {
+    const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+    s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r);
+    s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+  }
+  function arcShape(cx, cy, ro, ri, a0, a1) {
+    const s = new THREE.Shape(); s.absarc(cx, cy, ro, a0, a1, false); s.absarc(cx, cy, ri, a1, a0, true); s.closePath(); return s;
+  }
+  function spiralGeo(R, tube) {
+    const pts = [];
+    for (let i = 0; i <= 60; i++) { const t = i / 60, a = t * Math.PI * 3.2, r = R * (0.12 + 0.88 * t); pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0)); }
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, tube, 8, false);
+  }
+  function glowSprite(size, opacity) {
+    const tex = canvasTex(128, (g, s) => {
+      const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+      gr.addColorStop(0, 'rgba(255,140,50,0.95)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, s, s);
+    }, 1);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
+    sp.scale.set(size, size, 1); return sp;
+  }
+
+  // ---------- Latar & panggung pratinjau ----------
+  const bd = canvasTex(512, (g, s) => {
+    const gr = g.createLinearGradient(0, 0, 0, s);
+    gr.addColorStop(0, '#080504'); gr.addColorStop(0.6, '#110805'); gr.addColorStop(1, '#2a1206'); g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  }, 1);
+  bd.encoding = THREE.sRGBEncoding;
+  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(44, 16), new THREE.MeshBasicMaterial({ map: bd })); backdrop.position.set(0, 7.2, -7); scene.add(backdrop);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(44, 20), M.floor); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.34; floor.receiveShadow = true; scene.add(floor);
+  if (SHOW_STAGE) {
+    const st = new THREE.Group(); st.scale.set(1.24, 1, 0.55); st.position.z = 0.7; scene.add(st);
+    mesh(new THREE.CylinderGeometry(4.0, 4.2, 0.36, 96), M.stone, st, [0, -0.18, 0]);
+  }
+
+  // ---------- Animasi masuk (seperti panggung-3d.html) ----------
+  const items = [];
+  function reg(obj, part, delay, dur, from, opts) {
+    opts = opts || {};
+    obj.userData.home = obj.position.clone(); obj.userData.homeScale = obj.scale.clone();
+    items.push({ obj, part, delay, dur, from: new THREE.Vector3(from[0], from[1], from[2]), pop: !!opts.pop, back: opts.back !== false, onP: opts.onP });
+    scene.add(obj); return obj;
+  }
+
+  // 1. Tirai kiri-kanan (felt bergelombang, diikat pita oranye)
+  function curtainPanel(side) {
+    const g = new THREE.Group();
+    const W = 2.6, H = 7.2, s = new THREE.Shape();
+    const N = 60, A = 0.18, k = Math.PI * 2 / 0.65;
+    s.moveTo(0, 0);
+    for (let i = 0; i <= N; i++) { const x = (i / N) * W; s.lineTo(x, A * Math.sin(x * k)); }
+    for (let i = N; i >= 0; i--) { const x = (i / N) * W; s.lineTo(x, A * Math.sin(x * k) + 0.14); }
+    const geo = new THREE.ExtrudeGeometry(s, { depth: H, bevelEnabled: false, steps: 40 });
+    geo.rotateX(-Math.PI / 2);                       // tinggi ke atas (sumbu y)
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), h = y / H;
+      const tie = 1 - 0.42 * Math.exp(-(((h - 0.34) / 0.14) ** 2));
+      p.setX(i, x * tie * (1 + 0.12 * Math.max(0, 0.3 - h)));
+    }
+    geo.computeVertexNormals();
+    const m = mesh(geo, M.curtain, g); m.material = M.curtain;
+    const tieY = H * 0.34 - 0.4;
+    mesh(new THREE.TorusGeometry(0.42, 0.07, 10, 32), M.rim, g, [W * 0.58 * 0.6, tieY, 0.05], [Math.PI / 2, 0, 0], [1.4, 1, 0.5]);
+    mesh(spiralGeo(0.2, 0.025), M.copper, g, [W * 0.58 * 0.6 + 0.35, tieY, 0.32]);
+    g.position.set(-7.4, -0.4, 1.7);
+    if (side > 0) { g.scale.x = -1; g.position.x = 7.4; }
+    return g;
+  }
+  const curtains = new THREE.Group(); curtains.add(curtainPanel(-1)); curtains.add(curtainPanel(1));
+  // valance atas dengan lengkungan bulat berpinggiran oranye (gema awan di opening)
+  mesh(new THREE.BoxGeometry(16, 0.7, 0.3), M.curtain, curtains, [0, 5.95, 1.9]);
+  for (let x = -7.6; x <= 7.6; x += 0.8) {
+    mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.08, 40), M.rim, curtains, [x, 5.5, 1.84], [Math.PI / 2, 0, 0]);
+    mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 40), M.curtain, curtains, [x, 5.56, 1.92], [Math.PI / 2, 0, 0]);
+  }
+  curtains.traverse((o) => { o.castShadow = false; });   // tirai & valance tidak membayangi billboard
+  reg(curtains, 'frame', 0.0, 1.1, [0, 8, 0]);
+
+  // 2. Untaian bohlam
+  const garland = new THREE.Group();
+  const wire = new THREE.CatmullRomCurve3([new THREE.Vector3(-5.2, 5.1, 1.6), new THREE.Vector3(-2.6, 4.72, 1.6), new THREE.Vector3(0, 4.6, 1.6), new THREE.Vector3(2.6, 4.72, 1.6), new THREE.Vector3(5.2, 5.1, 1.6)]);
+  mesh(new THREE.TubeGeometry(wire, 120, 0.018, 6, false), M.copper, garland, null, null, null, true);
+  const bulbs = [];
+  for (let i = 0; i < 13; i++) {
+    const p = wire.getPointAt((i + 0.5) / 13);
+    const b = new THREE.Group(); b.position.copy(p); garland.add(b);
+    mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.09, 12), M.copper, b, [0, -0.06, 0], null, null, true);
+    const mat = new THREE.MeshStandardMaterial({ color: col(0x7a3a1a), emissive: col(0xff7a2a), emissiveIntensity: 0, roughness: 0.3 });
+    mesh(new THREE.SphereGeometry(0.1, 16, 12), mat, b, [0, -0.17, 0], null, [1, 1.15, 1], true);
+    const gl = glowSprite(0.9, 0); gl.position.set(0, -0.17, 0.05); b.add(gl);
+    bulbs.push({ mat, gl });
+  }
+  garland.traverse((o) => { o.castShadow = false; });
+  reg(garland, 'frame', 0.35, 1.0, [0, 3, 0]);
+
+  // 3. Billboard foto bertongkat — ukurannya mengikuti proporsi foto
+  const BOARD_X = -3.2, BOARD_BOTTOM = 1.9, BOARD_Z = -1.9;   // dasar bingkai tetap; bingkai tumbuh ke atas
+  const board = new THREE.Group(); board.position.set(BOARD_X, BOARD_BOTTOM, BOARD_Z);
+  const boardParts = new THREE.Group(); board.add(boardParts);
+  const photoMat = new THREE.MeshStandardMaterial({ color: col(0x1a1412), roughness: 0.8, transparent: true, alphaTest: 0.02 });
+  let boardH = BILLBOARD_TINGGI_MAKS;
+  const boardCenter = new THREE.Vector3(BOARD_X, BOARD_BOTTOM + boardH / 2, BOARD_Z);
+  function buildBoard(aspect) {
+    boardParts.children.slice().forEach((m) => { boardParts.remove(m); if (m.geometry) m.geometry.dispose(); });
+    const pad = BILLBOARD_BINGKAI;
+    let ph = BILLBOARD_TINGGI_MAKS - pad * 2, pw = ph * aspect;
+    if (pw > BILLBOARD_LEBAR_MAKS - pad * 2) { pw = BILLBOARD_LEBAR_MAKS - pad * 2; ph = pw / aspect; }
+    const fw = pw + pad * 2, fh = ph + pad * 2; boardH = fh;
+    mesh(extrude(roundRect(fw, fh, Math.min(0.25, fw * 0.08)), 0.14, 0.04), M.frame, boardParts, [0, fh / 2, 0]);
+    mesh(new THREE.PlaneGeometry(fw - pad * 0.8, fh - pad * 0.8), M.lamp, boardParts, [0, fh / 2, 0.115], null, null, true);   // panel gelap di belakang foto
+    const photo = mesh(new THREE.PlaneGeometry(pw, ph), photoMat, boardParts, [0, fh / 2, 0.13], null, null, true);
+    photo.renderOrder = 1;
+    const stickLen = BOARD_BOTTOM + 0.34, sx = Math.min(fw * 0.3, 1.45);
+    [-sx, sx].forEach((x) => mesh(new THREE.CylinderGeometry(0.06, 0.06, stickLen, 10), M.wood, boardParts, [x, -stickLen / 2 + 0.1, -0.1]));
+    boardCenter.set(BOARD_X, BOARD_BOTTOM + fh / 2, BOARD_Z);
+  }
+  buildBoard(1);   // ukuran sementara sampai foto selesai dimuat
+  new THREE.TextureLoader().load(PHOTO, (tex) => {
+    tex.encoding = THREE.sRGBEncoding;
+    photoMat.map = tex; photoMat.color.set(0xffffff); photoMat.needsUpdate = true;
+    buildBoard(tex.image.width / tex.image.height);
+  }, undefined, () => console.warn('Foto billboard tidak ditemukan di', PHOTO, '- atur FOTO_PATH di set-about-3d.html'));
+  reg(board, 'content', 0.6, 1.0, [0, -7, 0]);
+
+  // 6. Lampu sorot bertongkat + berkas cahaya
+  const lampTarget = new THREE.Vector3(BOARD_X, BOARD_BOTTOM + BILLBOARD_TINGGI_MAKS * 0.45, BOARD_Z);
+  const beams = [];
+  function lamp(x) {
+    const g = new THREE.Group(); g.position.set(x, 0, 0.9);
+    mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.7, 10), M.wood, g, [0, 0.85, 0]);
+    const head = new THREE.Group(); head.position.set(0, 1.8, 0); g.add(head);
+    const hc = new THREE.CylinderGeometry(0.26, 0.2, 0.5, 24); hc.rotateX(Math.PI / 2);
+    mesh(hc, M.lamp, head);
+    mesh(new THREE.TorusGeometry(0.25, 0.04, 8, 28), M.rim, head, [0, 0, 0.25]);
+    mesh(new THREE.CircleGeometry(0.22, 24), new THREE.MeshBasicMaterial({ color: col(0xffd2a0) }), head, [0, 0, 0.26], null, null, true);
+    const L = 6.2, cone = new THREE.ConeGeometry(1.15, L, 32, 1, true); cone.translate(0, -L / 2, 0); cone.rotateX(-Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({ color: col(0xff8a3a), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide });
+    const beam = new THREE.Mesh(cone, beamMat); beam.position.z = 0.25; head.add(beam);
+    const spot = new THREE.SpotLight(0xffb070, 0, 14, 0.36, 0.6, 1.2); spot.position.set(0, 0, 0.3); head.add(spot);
+    const tgt = new THREE.Object3D(); scene.add(tgt); tgt.position.copy(lampTarget); spot.target = tgt;
+    g.updateMatrixWorld(true);
+    head.lookAt(lampTarget);
+    beams.push({ beamMat, spot, head, base: head.quaternion.clone() });
+    return g;
+  }
+
+  // 7. Bintang kertas bertongkat
+  function starShape(r) {
+    const s = new THREE.Shape();
+    for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; i ? s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    s.closePath(); return s;
+  }
+  const stars = [];
+  function star(x, y, z, r) {
+    const g = new THREE.Group(); g.position.set(x, y, z);
+    mesh(extrude(starShape(r), 0.1, 0.02), M.star, g);
+    mesh(extrude(starShape(r + 0.06), 0.06, 0.015), M.rim, g, [0, -0.04, -0.07]);
+    mesh(new THREE.CylinderGeometry(0.04, 0.04, y + 0.4, 8), M.wood, g, [0, -(y + 0.4) / 2 - r * 0.4, -0.04]);
+    stars.push(g); return g;
+  }
+  reg(star(5.1, 4.25, -2.2, 0.48), 'content', 2.45, 0.7, [0, -6, 0]);
+
+  // ---------- Timeline ----------
+  const clock = new THREE.Clock();
+  const parts = { frame: null, content: null };
+  const partEnd = (p) => Math.max(...items.filter((i) => i.part === p).map((i) => i.delay + i.dur), 0);
+  const fired = {};
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  const easeOutBack = (p) => { const c1 = 1.3, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
+  const easeOutCubic = (p) => 1 - Math.pow(1 - p, 3);
+  function playPart(p) { parts[p] = clock.getElapsedTime(); fired[p] = false; if (p === 'content') fired.board = false; }
+  function play() { playPart('frame'); parts.content = clock.getElapsedTime() + partEnd('frame') + 0.3; fired.content = false; }
+  function showAll() { const t = clock.getElapsedTime() - 99; parts.frame = t; parts.content = t; }
+  function hideAll() { parts.frame = null; parts.content = null; }
+  // Titik acuan untuk menaruh bubble/teks HTML di atas canvas (koordinat piksel relatif canvas)
+  const ANCHORS = {
+    billboard: boardCenter,                                // tengah billboard (diperbarui saat foto dimuat)
+    card: new THREE.Vector3(-0.9, 4.0, -1.0)              // pojok kiri-atas kartu About (HTML): label, headline, chip pilar, MORE ABOUT ME
+  };
+  function anchors() {
+    const out = {}, r = renderer.domElement.getBoundingClientRect();
+    for (const k in ANCHORS) { const v = ANCHORS[k].clone().project(camera); out[k] = { x: (v.x * 0.5 + 0.5) * r.width, y: (-v.y * 0.5 + 0.5) * r.height }; }
+    return out;
+  }
+  window.SetAbout = { play, playPart, showAll, hideAll, anchors, durations: { frame: partEnd('frame'), content: partEnd('content') } };
+  addEventListener('message', (e) => {
+    const a = e.data && (typeof e.data === 'string' ? e.data : e.data.action);
+    if (a === 'playSetAbout') play(); else if (a === 'playSetFrame') playPart('frame'); else if (a === 'playSetContent') playPart('content'); else if (a === 'showSetAbout') showAll();
+  });
+  document.getElementById('bFrame').onclick = () => { hideAll(); playPart('frame'); };
+  document.getElementById('bContent').onclick = () => { if (parts.frame == null) parts.frame = clock.getElapsedTime() - 99; playPart('content'); };
+  document.getElementById('bAll').onclick = () => { hideAll(); play(); };
+
+  function resize() {
+    const w = stageEl.clientWidth || innerWidth, h = stageEl.clientHeight || innerHeight;
+    renderer.setSize(w, h, false); camera.aspect = w / h;
+    const dist = 13.2 * Math.max(1, (16 / 9) / camera.aspect * 0.62);
+    camera.position.set(0, 2.1, dist); camera.lookAt(LOOK); camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize); resize();
+
+  function frame() {
+    const t = clock.getElapsedTime();
+    const lt = (p) => parts[p] == null ? -1 : t - parts[p];
+    items.forEach((it) => {
+      const p = clamp01((lt(it.part) - it.delay) / it.dur), o = it.obj;
+      o.visible = p > 0;
+      const e = reduceMotion ? (p > 0 ? 1 : 0) : (it.back ? easeOutBack(p) : easeOutCubic(p));
+      o.position.copy(o.userData.home).addScaledVector(it.from, 1 - e);
+    });
+    const c = lt('content');
+    // bohlam menyala satu per satu, lalu berkedip lembut
+    bulbs.forEach((b, i) => { const p = clamp01((c - 0.4 - i * 0.08) / 0.2); const tw = 0.85 + 0.15 * Math.sin(t * 2 + i); b.mat.emissiveIntensity = 2.2 * p * tw; b.gl.material.opacity = 0.55 * p * tw; });
+    // berkas lampu sorot
+    const bp = clamp01((c - 2.0) / 0.6);
+    beams.forEach((b, i) => {
+      b.beamMat.opacity = 0.022 * bp; b.spot.intensity = 0.9 * bp;
+      const sway = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.sin(t * 0.8 + i * 1.8) * 0.035 * bp, 0));
+      b.head.quaternion.copy(b.base).multiply(sway);
+    });
+    stars.forEach((s, i) => { if (s.visible) s.rotation.z = Math.sin(t * 1.2 + i) * 0.05; });
+    if (parts.content != null && !fired.board && c >= 1.6) {   // billboard sudah mendarat: waktunya teks HTML muncul
+      fired.board = true; dispatchEvent(new CustomEvent('setabout:billboard-siap'));
+      if (parent !== window) parent.postMessage({ event: 'setabout:billboard-siap' }, '*');
+    }
+    ['frame', 'content'].forEach((p) => {
+      if (parts[p] != null && !fired[p] && lt(p) >= partEnd(p)) {
+        fired[p] = true;
+        const name = p === 'frame' ? 'setabout:frame-selesai' : 'setabout:selesai';
+        dispatchEvent(new CustomEvent(name));
+        if (parent !== window) parent.postMessage({ event: name }, '*');
+      }
+    });
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  if (AUTOPLAY) setTimeout(play, 400);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Karakter 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-top: #eceef2;
+    --bg-bottom: #d5d8df;
+    --ink: #232428;
+    --muted: #6d7079;
+    --pill: rgba(255,255,255,0.72);
+    --pill-border: #cfd2d9;
+    --accent: #ff6417;
+    --accent-ink: #ffffff;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg-top: #2a2b30; --bg-bottom: #151619; --ink: #eeeef1; --muted: #9b9ea6;
+      --pill: rgba(40,41,46,0.78); --pill-border: #3d3f46; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg-top: #2a2b30; --bg-bottom: #151619; --ink: #eeeef1; --muted: #9b9ea6;
+    --pill: rgba(40,41,46,0.78); --pill-border: #3d3f46; color-scheme: dark;
+  }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(ellipse 80% 70% at 50% 38%, var(--bg-top), var(--bg-bottom));
+    color: var(--ink);
+    font-family: "Outfit", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  body.transparent { background: transparent; }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+  #stage canvas.dragging { cursor: grabbing; }
+  .controls {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    width: min(760px, calc(100% - 24px));
+  }
+  .controls button {
+    font: inherit; font-size: 15px; font-weight: 500;
+    color: var(--ink); background: var(--pill);
+    border: 1px solid var(--pill-border); border-radius: 999px;
+    padding: 9px 18px; cursor: pointer;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .controls button:hover { border-color: var(--accent); }
+  .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .controls button.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .hint {
+    position: fixed; left: 0; right: 0; text-align: center;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    font-size: 13px; color: var(--muted); pointer-events: none;
+  }
+  body.noui .controls, body.noui .hint { display: none; }
+  .fallback { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; color: var(--muted); }
+  @media (max-width: 520px) { .controls button { font-size: 14px; padding: 8px 14px; } }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<p class="hint">Geser untuk memutar karakter · klik karakternya untuk menyapa</p>
+<div class="controls" id="controls"></div>
+<div class="fallback" id="fallback">Browser ini belum mendukung WebGL, jadi karakter 3D tidak bisa ditampilkan.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  // ---------- Opsi lewat URL ----------
+  // ?ui=0            sembunyikan tombol
+  // ?bg=transparent  latar transparan (cocok untuk iframe)
+  // ?start=wave      gerakan pertama saat dimuat (default: wave, "none" untuk mematikan)
+  // ?auto=1          karakter bergerak acak sendiri setiap beberapa detik
+  const params = new URLSearchParams(location.search);
+  if (params.get('ui') === '0') document.body.classList.add('noui');
+  if (params.get('bg') === 'transparent') document.body.classList.add('transparent');
+  const AUTO = params.get('auto') === '1';
+  const START = params.get('start') || 'wave';
+  const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (typeof THREE === 'undefined') { document.getElementById('fallback').style.display = 'grid'; return; }
+
+  // ---------- Renderer, scene, kamera ----------
+  const stage = document.getElementById('stage');
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch (e) {
+    document.getElementById('fallback').style.display = 'grid'; return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stage.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
+  const LOOK_AT = new THREE.Vector3(0, 1.72, 0);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8d929c, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 1.55);
+  key.position.set(3, 6.5, 5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  Object.assign(key.shadow.camera, { left: -3, right: 3, top: 5, bottom: -1, near: 0.5, far: 20 });
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.02;
+  key.shadow.radius = 4;
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0xdfe6ff, 0.5); fill.position.set(-5, 3, 3); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.9); rim.position.set(-2, 4, -5); scene.add(rim);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.ShadowMaterial({ opacity: 0.16 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  // ---------- Material ----------
+  function noiseTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d'); const img = g.createImageData(256, 256);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 105 + Math.random() * 100;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 5);
+    return t;
+  }
+  const fabricBump = noiseTexture();
+  const col = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+  const M = {
+    skin:   new THREE.MeshStandardMaterial({ color: col(0xf0b592), roughness: 0.48 }),
+    fabric: new THREE.MeshStandardMaterial({ color: col(0x2a2928), roughness: 0.95, bumpMap: fabricBump, bumpScale: 0.012 }),
+    lapel:  new THREE.MeshStandardMaterial({ color: col(0x323130), roughness: 0.9, bumpMap: fabricBump, bumpScale: 0.01 }),
+    knit:   new THREE.MeshStandardMaterial({ color: col(0x161616), roughness: 1.0, bumpMap: fabricBump, bumpScale: 0.02 }),
+    hair:   new THREE.MeshStandardMaterial({ color: col(0x1d1b1a), roughness: 0.55 }),
+    dark:   new THREE.MeshStandardMaterial({ color: col(0x1a1817), roughness: 0.6 }),
+    cream:  new THREE.MeshStandardMaterial({ color: col(0xe8dfd3), roughness: 0.65 }),
+    shoe:   new THREE.MeshStandardMaterial({ color: col(0x1f1e1e), roughness: 0.45 }),
+    eye:    new THREE.MeshStandardMaterial({ color: col(0x2b1a12), roughness: 0.25 }),
+    shine:  new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    mouth:  new THREE.MeshStandardMaterial({ color: col(0x4a2620), roughness: 0.6 }),
+    silver: new THREE.MeshStandardMaterial({ color: col(0xc3c6cc), metalness: 0.85, roughness: 0.3 }),
+    sweat:  new THREE.MeshPhysicalMaterial({ color: col(0xa8dcff), roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.85 }),
+    lens:   new THREE.MeshPhysicalMaterial({ color: col(0xff5d16), roughness: 0.12, metalness: 0, clearcoat: 1, transparent: true, opacity: 0.68 }),
+    frame:  new THREE.MeshStandardMaterial({ color: col(0xff5a12), roughness: 0.3, transparent: true, opacity: 0.94 }),
+    watch:  new THREE.MeshStandardMaterial({ color: col(0x121212), roughness: 0.35, metalness: 0.3 })
+  };
+
+  // ---------- Helper geometri ----------
+  const SPHERE = new THREE.SphereGeometry(1, 32, 24);
+  const SPHERE_LO = new THREE.SphereGeometry(1, 16, 12);
+  function add(geo, mat, parent, pos, rot, scale, noShadow) {
+    const m = new THREE.Mesh(geo, mat);
+    if (pos) m.position.set(pos[0], pos[1], pos[2]);
+    if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
+    if (scale) m.scale.set(scale[0], scale[1], scale[2]);
+    m.castShadow = !noShadow; m.receiveShadow = true;
+    parent.add(m); return m;
+  }
+  function roundRect(w, h, r) {
+    const s = new THREE.Shape(); const x = -w / 2, y = -h / 2;
+    s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+    s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+    return s;
+  }
+  function roundRectPath(w, h, r) {
+    const p = new THREE.Path(); const x = -w / 2, y = -h / 2;
+    p.moveTo(x + r, y); p.lineTo(x + w - r, y); p.quadraticCurveTo(x + w, y, x + w, y + r);
+    p.lineTo(x + w, y + h - r); p.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    p.lineTo(x + r, y + h); p.quadraticCurveTo(x, y + h, x, y + h - r);
+    p.lineTo(x, y + r); p.quadraticCurveTo(x, y, x + r, y);
+    return p;
+  }
+  const UP = new THREE.Vector3(0, 1, 0);
+  function link(a, b, radius, mat, parent) {
+    const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
+    const len = A.distanceTo(B);
+    const m = add(new THREE.CylinderGeometry(radius, radius, len, 10), mat, parent);
+    m.position.copy(A).add(B).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(UP, B.clone().sub(A).normalize());
+    return m;
+  }
+
+  // ---------- Karakter ----------
+  const root = new THREE.Group(); scene.add(root);
+  const hips = new THREE.Group(); hips.position.y = 1.32; root.add(hips);
+  const J = {};
+
+  function buildLeg(side) {
+    const leg = new THREE.Group(); leg.position.set(0.2 * side, 0, 0); hips.add(leg);
+    add(new THREE.CylinderGeometry(0.19, 0.2, 0.64, 28), M.fabric, leg, [0, -0.3, 0]);          // paha
+    const knee = new THREE.Group(); knee.position.y = -0.6; leg.add(knee);
+    add(SPHERE, M.fabric, knee, [0, 0, 0], null, [0.2, 0.2, 0.2]);                             // lutut
+    add(new THREE.CylinderGeometry(0.2, 0.218, 0.58, 28), M.fabric, knee, [0, -0.27, 0]);      // betis
+    add(new THREE.CylinderGeometry(0.222, 0.226, 0.07, 28), M.fabric, knee, [0, -0.54, 0]);    // lipatan bawah celana
+    const ankle = new THREE.Group(); ankle.position.y = -0.56; knee.add(ankle);
+    const shoe = new THREE.Group(); shoe.position.set(0.02 * side, -0.16, 0.07); ankle.add(shoe);
+    if (side === 1) { J.kneeL = knee; J.footL = ankle; } else { J.kneeR = knee; J.footR = ankle; }
+    const soleGeo = new THREE.ExtrudeGeometry(roundRect(0.36, 0.62, 0.16), { depth: 0.07, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2 });
+    add(soleGeo, M.cream, shoe, [0, 0.0, 0], [-Math.PI / 2, 0, 0]);
+    add(SPHERE, M.shoe, shoe, [0, 0.13, -0.03], null, [0.165, 0.13, 0.27]);
+    add(SPHERE, M.cream, shoe, [0, 0.12, 0.13], null, [0.158, 0.1, 0.15]);    // toe box krem
+    add(SPHERE, M.cream, shoe, [0.11 * side, 0.15, -0.02], [0, 0, 0], [0.07, 0.06, 0.15]); // panel samping
+    add(SPHERE, M.shoe, shoe, [0.0, 0.15, 0.19], null, [0.12, 0.06, 0.08]);    // overlay depan hitam
+    add(new THREE.CylinderGeometry(0.14, 0.15, 0.1, 20), M.shoe, shoe, [0, 0.23, -0.07]); // kerah sepatu
+    return leg;
+  }
+  J.legL = buildLeg(1); J.legR = buildLeg(-1);
+
+  const torso = new THREE.Group(); hips.add(torso); J.torso = torso;
+  add(new THREE.CylinderGeometry(0.44, 0.43, 1.0, 36), M.fabric, torso, [0, 0.42, 0], null, [1, 1, 0.72]);
+  add(new THREE.SphereGeometry(0.44, 36, 16, 0, Math.PI * 2, 0, Math.PI / 2), M.fabric, torso, [0, 0.92, 0], null, [1, 0.32, 0.72]);
+  add(new THREE.CylinderGeometry(0.43, 0.465, 0.24, 36), M.fabric, torso, [0, -0.19, 0], null, [1, 1, 0.74]);
+
+  // Bukaan jas: turtleneck terlihat di tengah
+  const vShape = new THREE.Shape();
+  vShape.moveTo(-0.08, -0.32); vShape.lineTo(0.08, -0.32); vShape.lineTo(0.17, 0.98); vShape.lineTo(-0.17, 0.98); vShape.closePath();
+  add(new THREE.ExtrudeGeometry(vShape, { depth: 0.03, bevelEnabled: false }), M.knit, torso, [0, 0, 0.292]);
+  // Lapel
+  function lapel(side) {
+    const s = new THREE.Shape();
+    s.moveTo(0.17 * side, 0.98); s.lineTo(0.085 * side, 0.36); s.lineTo(0.2 * side, 0.6); s.lineTo(0.31 * side, 0.9); s.closePath();
+    add(new THREE.ExtrudeGeometry(s, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 1 }), M.lapel, torso, [0, 0, 0.29], [0, 0.22 * side, 0]);
+  }
+  lapel(1); lapel(-1);
+  // Ikat pinggang
+  add(new THREE.BoxGeometry(0.17, 0.065, 0.03), M.dark, torso, [0, 0.03, 0.315]);
+  add(new THREE.BoxGeometry(0.07, 0.065, 0.02), M.silver, torso, [0, 0.03, 0.33]);
+  // Saku jas
+  add(new THREE.BoxGeometry(0.17, 0.035, 0.03), M.lapel, torso, [0.29, 0.18, 0.235], [0, 0.85, 0]);
+  add(new THREE.BoxGeometry(0.17, 0.035, 0.03), M.lapel, torso, [-0.29, 0.18, 0.235], [0, -0.85, 0]);
+  // Leher turtleneck
+  add(new THREE.CylinderGeometry(0.18, 0.2, 0.24, 28), M.knit, torso, [0, 1.02, 0]);
+  add(new THREE.TorusGeometry(0.18, 0.03, 10, 28), M.knit, torso, [0, 1.13, 0], [Math.PI / 2, 0, 0]);
+
+  function buildArm(side) {
+    const sh = new THREE.Group(); sh.position.set(0.5 * side, 0.8, 0); torso.add(sh);
+    add(SPHERE, M.fabric, sh, [0, 0, 0], null, [0.165, 0.165, 0.165]);
+    add(new THREE.CylinderGeometry(0.148, 0.132, 0.52, 22), M.fabric, sh, [0, -0.26, 0]);
+    const el = new THREE.Group(); el.position.y = -0.5; sh.add(el);
+    add(SPHERE, M.fabric, el, [0, 0, 0], null, [0.133, 0.133, 0.133]);
+    add(new THREE.CylinderGeometry(0.132, 0.128, 0.42, 22), M.fabric, el, [0, -0.21, 0]);
+    add(new THREE.CylinderGeometry(0.132, 0.132, 0.04, 22), M.lapel, el, [0, -0.41, 0]);
+    if (side === 1) add(new THREE.CylinderGeometry(0.085, 0.085, 0.05, 20), M.watch, el, [0, -0.44, 0]); // jam tangan kiri
+    const hand = new THREE.Group(); hand.position.y = -0.5; el.add(hand);
+    add(SPHERE, M.skin, hand, [0, -0.03, 0], null, [0.095, 0.12, 0.08]);
+    const thumb = new THREE.Group(); thumb.position.set(0, 0.0, 0.05); hand.add(thumb);
+    add(SPHERE_LO, M.skin, thumb, [0, -0.01, 0.035], [0.4, 0, 0], [0.038, 0.04, 0.06]);
+    const idx = new THREE.Group(); idx.position.set(0, -0.12, 0.03); hand.add(idx);
+    add(new THREE.CylinderGeometry(0.028, 0.024, 0.15, 10), M.skin, idx, [0, -0.07, 0]);
+    add(SPHERE_LO, M.skin, idx, [0, -0.145, 0], null, [0.024, 0.024, 0.024]);
+    idx.scale.set(1, 0.001, 1);
+    return { sh, el, hand, thumb, idx };
+  }
+  const armL = buildArm(1), armR = buildArm(-1);
+
+  // Kepala
+  const head = new THREE.Group(); head.position.y = 1.1; torso.add(head); J.head = head;
+  const HC = 0.62, R = { x: 0.62, y: 0.64, z: 0.58 };
+  const surf = (x, y) => R.z * Math.sqrt(Math.max(0, 1 - (x / R.x) ** 2 - (y / R.y) ** 2));
+  const face = new THREE.Group(); face.position.y = HC; head.add(face);
+  add(SPHERE, M.skin, face, [0, 0, 0], null, [R.x, R.y, R.z]);
+  add(SPHERE, M.skin, face, [0, -0.3, 0.05], null, [0.43, 0.32, 0.47]); // pipi/rahang
+  add(SPHERE, M.skin, face, [0.6, -0.03, -0.02], [0, 0.3, 0], [0.07, 0.13, 0.1]);
+  add(SPHERE, M.skin, face, [-0.6, -0.03, -0.02], [0, -0.3, 0], [0.07, 0.13, 0.1]);
+
+  const eyes = [];
+  [-1, 1].forEach((s) => {
+    const e = new THREE.Group(); e.position.set(0.2 * s, 0.01, surf(0.2, 0.01) - 0.01); face.add(e);
+    add(SPHERE, M.eye, e, [0, 0, 0], null, [0.075, 0.08, 0.04], true);
+    add(SPHERE_LO, M.shine, e, [0.025, 0.028, 0.035], null, [0.018, 0.018, 0.01], true);
+    e.userData.base = e.position.clone();
+    eyes.push(e);
+    add(SPHERE, M.hair, face, [0.21 * s, 0.2, surf(0.21, 0.2) + 0.01], [0, 0.32 * s, -0.1 * s], [0.12, 0.038, 0.04], true); // alis
+  });
+  add(SPHERE, M.skin, face, [0, -0.12, surf(0, -0.12) + 0.005], null, [0.06, 0.055, 0.055]); // hidung
+  // Kumis
+  [-1, 1].forEach((s) => {
+    add(SPHERE, M.hair, face, [0.075 * s, -0.235, surf(0.075, -0.235) + 0.015], [0, 0.15 * s, -0.32 * s], [0.085, 0.026, 0.03], true);
+    add(SPHERE, M.hair, face, [0.15 * s, -0.285, surf(0.15, -0.285) + 0.01], [0, 0.35 * s, -0.75 * s], [0.05, 0.018, 0.022], true);
+  });
+  const mouth = add(new THREE.TorusGeometry(0.042, 0.01, 8, 18, Math.PI), M.mouth, face, [0, -0.29, surf(0, -0.3) + 0.01], [0, 0, Math.PI], null, true);
+  add(SPHERE, M.hair, face, [0, -0.375, surf(0, -0.375) + 0.01], [0.5, 0, 0], [0.018, 0.045, 0.02], true);     // soul patch
+  add(SPHERE, M.hair, face, [0, -0.5, surf(0, -0.47) - 0.005], [0.5, 0, 0], [0.085, 0.075, 0.06]);            // jenggot
+
+  // Rongga mulut untuk ekspresi terengah-engah
+  const mouthOpen = add(SPHERE, M.mouth, face, [0, -0.305, surf(0, -0.3) + 0.006], null, [0.04, 0.001, 0.012], true);
+  // Tetes keringat (muncul saat capek)
+  const sweatDrops = [[0.46, 0.3, 0.0], [-0.44, 0.24, 0.45], [0.2, 0.33, 0.8], [-0.5, 0.05, 0.25]].map(([x, y, off]) => {
+    const g = new THREE.Group(); face.add(g);
+    add(SPHERE, M.sweat, g, [0, 0, 0], null, [0.03, 0.034, 0.022], true);
+    add(new THREE.ConeGeometry(0.026, 0.05, 16), M.sweat, g, [0, 0.038, 0], null, [1, 1, 0.75], true);
+    g.visible = false;
+    return { g, x, y, off };
+  });
+
+  // Kacamata oranye
+  const glasses = new THREE.Group(); glasses.position.set(0, 0.0, 0); face.add(glasses);
+  [-1, 1].forEach((s) => {
+    const g = new THREE.Group(); g.position.set(0.215 * s, 0.0, 0.615); g.rotation.y = 0.14 * s; glasses.add(g);
+    const lens = new THREE.ExtrudeGeometry(roundRect(0.3, 0.19, 0.05), { depth: 0.012, bevelEnabled: false });
+    add(lens, M.lens, g, [0, 0, -0.006], null, null, true);
+    const rimShape = roundRect(0.36, 0.25, 0.08); rimShape.holes.push(roundRectPath(0.29, 0.18, 0.05));
+    add(new THREE.ExtrudeGeometry(rimShape, { depth: 0.035, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.008, bevelSegments: 2 }), M.frame, g, [0, 0, -0.02], null, null, true);
+    link([0.38 * s, 0.06, 0.57], [0.6 * s, 0.05, 0.02], 0.016, M.frame, glasses);
+  });
+  add(new THREE.BoxGeometry(0.1, 0.035, 0.03), M.frame, glasses, [0, 0.05, 0.635], null, null, true);
+
+  // Rambut: cap + gumpalan bergelombang
+  const hairGroup = new THREE.Group(); face.add(hairGroup);
+  const cap = add(new THREE.SphereGeometry(1, 40, 28, 0, Math.PI * 2, 0, 1.58), M.hair, hairGroup, [0, 0.02, -0.01], [-0.55, 0, 0], [R.x * 1.04, R.y * 1.05, R.z * 1.06]);
+  (function buildHair() {
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    const crown = new THREE.Vector3(0.05, 1, -0.25).normalize();
+    const place = (el, az, size, sweep) => {
+      const n = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+      const p = new THREE.Vector3(n.x * R.x, n.y * R.y, n.z * R.z).multiplyScalar(1.07 + rnd() * 0.06);
+      const normal = n.clone().normalize();
+      let d = sweep ? sweep.clone() : n.clone().sub(crown);
+      d.sub(normal.clone().multiplyScalar(d.dot(normal)));
+      if (d.lengthSq() < 1e-4) d.set(1, 0, 0);
+      d.normalize();
+      d.applyAxisAngle(normal, (rnd() - 0.5) * 0.7);
+      const xAxis = new THREE.Vector3().crossVectors(d, normal).normalize();
+      const m = new THREE.Mesh(SPHERE_LO, M.hair);
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, d, normal));
+      m.position.copy(p);
+      m.scale.set(size * (0.55 + rnd() * 0.25), size * (1.0 + rnd() * 0.4), size * 0.42);
+      m.castShadow = true; hairGroup.add(m);
+    };
+    for (let el = -0.5; el <= 1.45; el += 0.24) {
+      const ring = Math.max(4, Math.round(22 * Math.cos(el)));
+      for (let i = 0; i < ring; i++) {
+        const az = (i / ring) * Math.PI * 2 + rnd() * 0.25 + el;
+        const c = Math.cos(az);
+        const minEl = c > 0 ? 0.22 + 0.5 * c : 0.22 + 0.72 * c;
+        if (el < minEl) continue;
+        place(el, az, 0.24 + rnd() * 0.08);
+      }
+    }
+    // Poni bergelombang tersapu ke samping
+    const sweep = new THREE.Vector3(1, -0.55, 0.15);
+    for (let i = 0; i < 9; i++) place(0.8 + rnd() * 0.18, -0.75 + i * 0.18, 0.27 + rnd() * 0.06, sweep);
+    for (let i = 0; i < 5; i++) place(1.1 + rnd() * 0.3, -0.6 + i * 0.3, 0.3, new THREE.Vector3(0.4, -0.3, 1));
+  })();
+
+  // ---------- Pose & animasi ----------
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function idlePose(t) {
+    const br = Math.sin(t * 1.7);
+    return {
+      rootX: 0, rootY: 0, rootRotY: 0, kneeL: 0, kneeR: 0, footL: 0, footR: 0,
+      torsoX: 0.015 * br, torsoY: 0.05 * Math.sin(t * 0.45), torsoZ: 0.015 * Math.sin(t * 0.9),
+      headX: 0.02 * Math.sin(t * 1.7 + 1), headY: 0.04 * Math.sin(t * 0.37), headZ: 0.03 * Math.sin(t * 0.7),
+      shLx: 0.04 * br, shLz: 0.13 + 0.015 * br, elLx: -0.18, elLz: 0,
+      shRx: 0.04 * br, shRz: -0.13 - 0.015 * br, elRx: -0.18, elRz: 0,
+      legLx: 0, legLz: 0, legRx: 0, legRz: 0,
+      thumbL: 1, thumbR: 1, idxL: 0, idxR: 0, smile: 0.25, mouthOpen: 0, sweat: 0
+    };
+  }
+
+  // Siklus langkah: ph = fase langkah, a = kekuatan langkah (0..1)
+  function walkLegs(P, ph, a) {
+    const s = Math.sin(ph), c = Math.cos(ph);
+    P.legLx = -0.36 * a * s; P.legRx = 0.36 * a * s;
+    P.kneeL = a * (0.06 + 0.7 * Math.pow(Math.max(0, c), 1.5));
+    P.kneeR = a * (0.06 + 0.7 * Math.pow(Math.max(0, -c), 1.5));
+    P.footL = -(P.legLx + P.kneeL) * 0.85; P.footR = -(P.legRx + P.kneeR) * 0.85;
+    P.shLx = 0.32 * a * s; P.shRx = -0.32 * a * s; P.shLz = 0.11; P.shRz = -0.11;
+    P.elLx = P.elRx = -0.25 - 0.1 * a;
+    P.torsoY += 0.06 * a * s; P.torsoX += 0.03 * a; P.headY -= 0.04 * a * s;
+    P.smile = 0.6;
+  }
+  const STEP_TIME = 1.05; // detik per satu siklus (dua langkah)
+
+  // Lari: kecepatan dan postur berubah sesuai tingkat capek (fatigue 0..1)
+  const run = { last: 0, ph: 0, fatigue: 0 };
+  function runPose(P, t) {
+    if (t < run.last) run.ph = 0;
+    const f = smooth(2.5, 11, t);                         // makin lama makin capek
+    run.fatigue = f;
+    const period = 0.62 + 0.4 * f;                        // langkah melambat
+    run.ph += (t - run.last) * Math.PI * 2 / period; run.last = t;
+    const a = Math.min(1, t * 2.5), s = Math.sin(run.ph), c = Math.cos(run.ph);
+    const amp = 0.62 * (1 - 0.3 * f);
+    P.legLx = -amp * a * s; P.legRx = amp * a * s;
+    P.kneeL = a * (0.3 + 1.1 * (1 - 0.35 * f) * Math.pow(Math.max(0, c), 1.2));
+    P.kneeR = a * (0.3 + 1.1 * (1 - 0.35 * f) * Math.pow(Math.max(0, -c), 1.2));
+    P.footL = -(P.legLx + P.kneeL) * 0.8; P.footR = -(P.legRx + P.kneeR) * 0.8;
+    P.rootY = a * 0.09 * (1 - 0.65 * f) * Math.abs(Math.sin(run.ph));   // sedikit melayang tiap langkah
+    const arm = 0.75 * (1 - 0.45 * f);
+    P.shLx = arm * a * s; P.shRx = -arm * a * s; P.shLz = 0.14 + 0.1 * f; P.shRz = -0.14 - 0.1 * f;
+    P.elLx = P.elRx = -1.45 + 0.4 * f;                    // lengan makin lunglai
+    P.thumbL = P.thumbR = 1;
+    P.torsoX += a * (0.16 + 0.16 * f) + 0.05 * f * Math.sin(t * 13);    // membungkuk + napas tersengal
+    P.torsoY += 0.1 * a * s;
+    P.headX += -0.12 * (1 - f) + 0.22 * f + 0.04 * Math.abs(c);
+    P.headZ += 0.08 * f * Math.sin(run.ph * 0.5);
+    P.smile = 0.5 * (1 - f) - 0.3 * f;
+    P.mouthOpen = smooth(0.3, 0.7, f) * (0.65 + 0.35 * Math.sin(t * 13));
+    P.sweat = smooth(0.35, 0.75, f);
+  }
+
+  const ACTIONS = {
+    // ---- Gerakan untuk transisi ke About ----
+    runBack: { label: 'Lari ke belakang', loop: true, fn(t, P) {
+      runPose(P, t); P.rootRotY = Math.PI;                  // membelakangi kamera, lari menjauh
+    } },
+    startle: { label: 'Kaget', dur: 1.2, inT: 0.1, outT: 0.35, fn(t, P) {
+      const j = Math.sin(smooth(0, 0.5, t) * Math.PI), up = smooth(0, 0.18, t);
+      P.rootY = 0.5 * j;
+      P.shLz = 2.5 * up; P.shRz = -2.5 * up; P.elLz = 0.35 * up; P.elRz = -0.35 * up; P.elLx = P.elRx = 0;
+      P.legLx = -0.25 * j; P.kneeL = 0.5 * j; P.legRx = 0.15 * j; P.kneeR = 0.6 * j;
+      P.torsoX += -0.15 * up; P.headX += -0.2 * up; P.headY += -0.35 * up;
+      P.mouthOpen = up; P.sweat = 0.8 * up; P.smile = -0.4;
+    } },
+    panicRun: { label: 'Lari panik', loop: true, inT: 0.2, fn(t, P) {
+      runPose(P, t + 4);                                    // langkah cepat, sudah agak capek
+      P.rootRotY = Math.PI / 2;                             // menghadap kanan layar
+      P.shLz = 2.45 + 0.25 * Math.sin(t * 16); P.shRz = -2.45 - 0.25 * Math.sin(t * 16 + 1.5);
+      P.elLz = 0.45; P.elRz = -0.45; P.elLx = P.elRx = 0;
+      P.headY -= 0.55; P.headX -= 0.05;                    // menoleh ke belakang (ke arah kucing)
+      P.mouthOpen = 0.9; P.sweat = 1; P.smile = -0.4;
+    } },
+    tiredLoop: { label: 'Capek (menunggu)', loop: true, fn(t, P) {
+      const bend = smooth(0, 0.7, t), pant = Math.sin(t * 6);
+      P.torsoX += bend * (0.6 + 0.04 * pant);
+      P.legLx = P.legRx = -0.32 * bend; P.kneeL = P.kneeR = 0.6 * bend; P.footL = P.footR = -0.28 * bend;
+      P.legLz = 0.08 * bend; P.legRz = -0.08 * bend;
+      P.shLx = P.shRx = -0.62 * bend; P.shLz = 0.18 * bend + 0.13 * (1 - bend); P.shRz = -0.18 * bend - 0.13 * (1 - bend);
+      P.elLx = P.elRx = -0.12 * bend - 0.18 * (1 - bend);
+      P.headX += -0.42 * bend + 0.035 * pant * bend + 0.12 * Math.max(0, Math.sin(t * 0.7)) * bend;   // sesekali melirik ke atas
+      P.rootY += -0.015 * pant * bend;
+      P.mouthOpen = bend * (0.65 + 0.35 * pant); P.sweat = bend; P.smile = -0.2;
+      P.rootRotY = -0.55 * bend;                            // serong ke arah billboard agar bungkukan terbaca
+    } },
+    // ---- Gerakan untuk Projects, Products & Contact ----
+    holdRemote: { label: 'Pegang remote', loop: true, fn(t, P) {
+      const p = smooth(0, 0.4, t);
+      P.shRx = -0.55 * p; P.shRz = -0.18 * p; P.elRx = -0.9 * p; P.elRz = 0; P.headX += 0.06 * p;
+    } },
+    pointRemote: { label: 'Arahkan remote', dur: 1.6, fn(t, P) {
+      const p = smooth(0, 0.3, t);
+      P.shRx = -1.35 * p; P.shRz = -0.12 * p; P.elRx = -0.15 * p; P.elRz = 0; P.torsoY += 0.08 * p; P.smile = 0.9;
+    } },
+    smackLeft: { label: 'Pukul TV', dur: 1.2, inT: 0.08, fn(t, P) {
+      const wind = smooth(0, 0.25, t), hit = smooth(0.25, 0.33, t), back = smooth(0.55, 1.0, t);
+      P.shRz = (-0.2 - 1.3 * wind + 0.9 * hit) * (1 - back); P.shRx = (-0.3 * wind - 0.7 * hit) * (1 - back);
+      P.elRx = -0.4 * wind * (1 - back); P.torsoY += (0.12 * wind - 0.28 * hit) * (1 - back); P.headZ += 0.06 * hit * (1 - back);
+      P.smile = 0.7;
+    } },
+    cheer: { label: 'Bersorak', dur: 1.5, fn(t, P) {
+      const p = smooth(0, 0.25, t), b = Math.abs(Math.sin(t * 7)) * (1 - smooth(1.0, 1.5, t));
+      P.shLz = 2.55 * p; P.shRz = -2.55 * p; P.elLz = 0.3 * p; P.elRz = -0.3 * p; P.elLx = P.elRx = 0;
+      P.rootY = 0.12 * b; P.headX += -0.12 * p; P.smile = 1;
+    } },
+    dizzy: { label: 'Pusing', dur: 2.6, fn(t, P) {
+      const d = 1 - smooth(0.6, 2.6, t), w = Math.sin(t * 9) * d;
+      P.torsoZ += 0.16 * w; P.headZ += -0.24 * w; P.headY += 0.2 * Math.cos(t * 9) * d; P.rootRotY += 0.1 * w;
+      P.shLz = 0.5 * d; P.shRz = -0.5 * d; P.smile = -0.2; P.mouthOpen = 0.5 * d;
+    } },
+    throwL: { label: 'Lempar (tangan kiri)', dur: 1.2, inT: 0.1, fn(t, P) {
+      // lepas pada detik ±0.45 (pesawat kertas / resume)
+      const wind = smooth(0, 0.35, t), rel = smooth(0.35, 0.5, t), back = smooth(0.7, 1.2, t);
+      P.shLz = (2.1 * wind - 1.4 * rel) * (1 - back); P.shLx = (0.45 * wind - 1.6 * rel) * (1 - back);
+      P.elLx = -0.6 * wind * (1 - rel) * (1 - back); P.torsoY += (-0.18 * wind + 0.3 * rel) * (1 - back); P.smile = 0.9;
+    } },
+    presentLeft: { label: 'Perkenalkan (2 tangan)', loop: true, fn(t, P) {
+      // dua tangan menunjuk ke kiri layar: kanan ke atas (billboard), kiri menyilang ke bawah (nama)
+      const p = smooth(0, 0.5, t), bob = Math.sin(t * 2.2) * 0.04 * p;
+      P.shRz = -2.0 * p + bob; P.shRx = -0.3 * p; P.elRz = -0.12 * p; P.elRx = 0; P.idxR = p;
+      P.shLx = -1.15 * p; P.shLz = 0.2 * p - bob; P.elLx = -1.2 * p; P.elLz = -1.4 * p; P.idxL = p;   // lengan kiri maju dulu, siku menekuk: lengan bawah melintas DI DEPAN dada (tidak menembus)
+      P.torsoY += -0.22 * p; P.torsoZ += 0.04 * p;
+      P.headY += -0.3 * p; P.headZ += 0.08 * p; P.headX += 0.04 * p;
+      P.smile = 1; P.mouthOpen = 0.4 * p;
+    } },
+    pointRight: { label: 'Tunjuk (tangan kanan)', dur: 3.0, fn(t, P) {
+      const p = smooth(0, 0.35, t);
+      P.shRz = -1.5 * p + 0.05 * Math.sin(t * 8) * p; P.shRx = -0.35 * p; P.elRz = -0.05 * p; P.elRx = 0; P.idxR = p;
+      P.headY += -0.45 * p; P.torsoY += -0.15 * p; P.smile = 0.85;
+    } },
+    run: { label: 'Lari', loop: true, fn(t, P) { runPose(P, t); } },
+    runSide: { label: 'Lari ke samping', loop: true, fn(t, P) {
+      runPose(P, t); P.rootRotY = Math.PI / 2; P.headY -= 0.3 * run.fatigue;
+    } },
+    tired: { label: 'Capek', dur: 5.2, fn(t, P) {
+      // membungkuk, tangan di lutut, ngos-ngosan, lalu berdiri dan mengusap keringat
+      const bend = smooth(0, 0.5, t) * (1 - smooth(2.9, 3.5, t));
+      const wipe = smooth(3.1, 3.6, t) * (1 - smooth(4.5, 5.0, t));
+      const pant = Math.sin(t * 12);
+      P.rootRotY = 0.6 * smooth(0, 0.5, t) * (1 - smooth(4.4, 5.1, t));   // serong 3/4 agar bungkukan terlihat
+      P.torsoX += bend * (0.62 + 0.05 * pant);
+      P.legLx = P.legRx = -0.32 * bend; P.kneeL = P.kneeR = 0.6 * bend;
+      P.footL = P.footR = -0.28 * bend;
+      P.legLz = 0.08 * bend; P.legRz = -0.08 * bend;
+      P.shLx = P.shRx = -0.62 * bend; P.shLz = 0.18 * bend + 0.13 * (1 - bend); P.shRz = -0.18 * bend - 0.13 * (1 - bend);
+      P.elLx = P.elRx = -0.12 * bend - 0.18 * (1 - bend);
+      P.headX += -0.42 * bend + 0.04 * pant * bend;
+      P.rootY += -0.02 * pant * bend;
+      // seka keringat di pelipis: siku terangkat ke samping, tangan menyapu pelipis
+      P.shRx = lerp(P.shRx, -0.35, wipe); P.shRz = lerp(P.shRz, -2.2, wipe);
+      P.elRx = lerp(P.elRx, 0, wipe); P.elRz = wipe * (-1.43 + 0.22 * Math.sin(t * 9));
+      P.headX += -0.06 * wipe; P.headZ += 0.14 * wipe;
+      P.mouthOpen = (1 - smooth(3.6, 4.8, t)) * (0.7 + 0.3 * pant);
+      P.sweat = 1 - smooth(4.2, 5.0, t);
+      P.smile = -0.2 + 1.0 * smooth(4.3, 4.9, t);
+    } },
+    walk: { label: 'Jalan', loop: true, fn(t, P) {
+      walkLegs(P, t * Math.PI * 2 / STEP_TIME, Math.min(1, t * 2));
+    } },
+    walkSide: { label: 'Jalan ke samping', loop: true, fn(t, P) {
+      P.rootRotY = Math.PI / 2;
+      walkLegs(P, t * Math.PI * 2 / STEP_TIME, Math.min(1, t * 2));
+      P.headY -= 0.35;                      // sesekali menoleh ke pengunjung
+    } },
+    stroll: { label: 'Jalan-jalan', dur: 6.6, fn(t, P) {
+      const sm = (a, b) => smooth(a, b, t), H = Math.PI / 2, D = 1.3;
+      let rot, x, dist, a = 0;
+      if (t < 0.6) { rot = H * sm(0, 0.6); x = 0; dist = 0; }
+      else if (t < 2.8) { const e = (t - 0.6) / 2.2, k = e * e * (3 - 2 * e); rot = H; x = D * k; dist = x; a = Math.min(1, Math.sin(Math.PI * e) * 1.6); }
+      else if (t < 3.5) { rot = H - 2 * H * sm(2.8, 3.5); x = D; dist = D; }
+      else if (t < 5.7) { const e = (t - 3.5) / 2.2, k = e * e * (3 - 2 * e); rot = -H; x = D * (1 - k); dist = D + D * k; a = Math.min(1, Math.sin(Math.PI * e) * 1.6); }
+      else { rot = -H * (1 - sm(5.7, 6.3)); x = 0; dist = 2 * D; }
+      P.rootRotY = rot; P.rootX = x;
+      walkLegs(P, dist * Math.PI * 2 / 1.0, a);
+      if (t > 6) P.smile = 1;
+    } },
+    wave: { label: 'Dadah', dur: 2.8, fn(t, P) {
+      P.shRz = -1.45; P.shRx = -0.1; P.elRx = 0; P.elRz = -1.25 + 0.4 * Math.sin(t * 13);
+      P.headZ += -0.1; P.headY += -0.12; P.torsoZ += -0.04; P.smile = 1;
+    } },
+    beckon: { label: 'Ajak ke sini', dur: 2.8, fn(t, P) {
+      const c = 0.5 + 0.5 * Math.sin(t * 9 - 1.5);
+      P.shRx = -1.15; P.shRz = -0.25; P.elRx = -0.35 - 1.1 * c; P.elRz = 0;
+      P.headZ += 0.12; P.torsoX += 0.06; P.torsoY += -0.12; P.smile = 0.9;
+    } },
+    nod: { label: 'Angguk', dur: 2.0, fn(t, P) {
+      P.headX += 0.24 * (0.5 - 0.5 * Math.cos(t * 8)); P.smile = 0.7;
+    } },
+    shake: { label: 'Geleng', dur: 1.9, fn(t, P) {
+      P.headY += 0.42 * Math.sin(t * 11) * (1 - t / 2.2); P.headX += 0.05; P.smile = 0;
+    } },
+    bow: { label: 'Hormat', dur: 2.6, fn(t, P) {
+      const s = smooth(0.1, 0.8, t) * (1 - smooth(1.7, 2.4, t));
+      P.torsoX += 0.55 * s; P.shLx = P.shRx = -0.5 * s; P.shLz = 0.05; P.shRz = -0.05;
+      P.headX += 0.12 * s; P.smile = 0.6;
+    } },
+    jump: { label: 'Senang', dur: 2.2, fn(t, P) {
+      const b = t < 1.875 ? Math.abs(Math.sin(t * Math.PI / 0.625)) : 0;
+      P.rootY = 0.32 * b;
+      P.shLz = 2.5 + 0.15 * b; P.shRz = -2.5 - 0.15 * b; P.elLz = 0.3; P.elRz = -0.3; P.elLx = P.elRx = 0;
+      P.legLz = 0.07 * b; P.legRz = -0.07 * b; P.headX += -0.1; P.smile = 1;
+    } },
+    thumbs: { label: 'Jempol', dur: 2.4, fn(t, P) {
+      P.shRx = -0.65; P.shRz = -0.2; P.elRx = -1.35; P.elRz = 0; P.thumbR = 2.1;
+      P.headZ += -0.1; P.headX += 0.06 * Math.sin(t * 6); P.smile = 1;
+    } },
+    point: { label: 'Tunjuk', dur: 2.6, fn(t, P) {
+      P.shLz = 1.5 + 0.05 * Math.sin(t * 8); P.shLx = -0.35; P.elLx = 0; P.elLz = 0.05; P.idxL = 1;
+      P.headY += 0.45; P.torsoY += 0.15; P.smile = 0.8;
+    } },
+    think: { label: 'Berpikir', dur: 3.2, fn(t, P) {
+      P.shRx = -0.9; P.shRz = 0.5; P.elRx = -2.0; P.elRz = 0.6;
+      P.shLx = -0.6; P.shLz = -0.15; P.elLx = -1.5; P.elLz = -0.6;
+      P.headZ += 0.12; P.headX += -0.12; P.headY += -0.15 + 0.06 * Math.sin(t * 2); P.torsoY += 0.08; P.smile = 0.05;
+    } },
+    spin: { label: 'Putar', dur: 2.4, fn(t, P) {
+      P.spin = Math.PI * 2 * smooth(0.15, 2.1, t);
+      P.shLz = 0.45; P.shRz = -0.45; P.smile = 0.9;
+    } }
+  };
+
+  function applyPose(P) {
+    // kaki terendah selalu menapak lantai (paha 0.6, betis 0.56, kaki 0.16)
+    const depth = (h, k, f) => 0.6 * Math.cos(h) + 0.56 * Math.cos(h + k) + 0.16 * Math.cos(h + k + f);
+    const ground = Math.max(depth(P.legLx, P.kneeL, P.footL), depth(P.legRx, P.kneeR, P.footR)) - 1.32;
+    root.position.set(P.rootX, P.rootY + ground, 0);
+    J.kneeL.rotation.x = P.kneeL; J.kneeR.rotation.x = P.kneeR;
+    J.footL.rotation.x = P.footL; J.footR.rotation.x = P.footR;
+    root.rotation.y = userRotY + P.rootRotY;
+    torso.rotation.set(P.torsoX, P.torsoY, P.torsoZ);
+    head.rotation.set(P.headX, P.headY, P.headZ);
+    armL.sh.rotation.set(P.shLx, 0, P.shLz); armL.el.rotation.set(P.elLx, 0, P.elLz);
+    armR.sh.rotation.set(P.shRx, 0, P.shRz); armR.el.rotation.set(P.elRx, 0, P.elRz);
+    J.legL.rotation.set(P.legLx, 0, P.legLz); J.legR.rotation.set(P.legRx, 0, P.legRz);
+    const th = (g, v) => g.scale.set(1 + (v - 1) * 0.35, 1 + (v - 1) * 0.35, v);
+    th(armL.thumb, P.thumbL); th(armR.thumb, P.thumbR);
+    armL.idx.scale.y = Math.max(0.001, P.idxL); armR.idx.scale.y = Math.max(0.001, P.idxR);
+    mouth.scale.set(0.8 + P.smile * 0.5 - P.mouthOpen * 0.3, 0.35 + Math.max(0, P.smile) * 0.6 + P.mouthOpen * 1.2, 1);
+    mouthOpen.scale.y = 0.001 + 0.032 * P.mouthOpen;
+    const tt = clock.elapsedTime;
+    sweatDrops.forEach((d) => {
+      if (P.sweat < 0.02) { d.g.visible = false; return; }
+      const cyc = (tt * 0.75 + d.off) % 1;
+      const y = d.y - cyc * 0.2, x = d.x * (1 - cyc * 0.04);
+      d.g.visible = true;
+      d.g.position.set(x, y, surf(x * 0.98, y) + 0.025);
+      d.g.scale.setScalar(Math.max(0.001, P.sweat * smooth(0, 0.12, cyc) * (1 - smooth(0.75, 1, cyc))));
+    });
+  }
+
+  // ---------- State ----------
+  const clock = new THREE.Clock();
+  let current = null, curStart = 0, fadeFrom = null, fadeStart = -10, lastOut = null;
+  let userRotY = 0, dragging = false, dragX = 0, dragMoved = 0;
+  const look = { x: 0, y: 0, tx: 0, ty: 0 };
+  let nextBlink = 2, nextAuto = 6;
+  const buttons = {};
+
+  function stop() {
+    if (!current) return;
+    if ((current === 'run' || current === 'runSide') && run.fatigue > 0.4) { current = null; play('tired'); return; }
+    if (current === 'panicRun') { current = null; play('tiredLoop'); return; }
+    fadeFrom = lastOut ? Object.assign({}, lastOut) : null;
+    fadeStart = clock.elapsedTime; current = null; refreshButtons();
+  }
+  function play(name) {
+    if (!ACTIONS[name]) return;
+    if (name === current && ACTIONS[name].loop) { stop(); return; }
+    if (name === 'run' || name === 'runSide' || name === 'runBack' || name === 'panicRun') { run.last = 0; run.ph = 0; run.fatigue = 0; }
+    fadeFrom = lastOut ? Object.assign({}, lastOut) : null;
+    fadeStart = clock.elapsedTime;
+    current = name; curStart = clock.elapsedTime;
+    refreshButtons();
+  }
+  function refreshButtons() {
+    Object.keys(buttons).forEach((k) => buttons[k].classList.toggle('active', k === current));
+  }
+
+  const controls = document.getElementById('controls');
+  Object.keys(ACTIONS).forEach((k) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = ACTIONS[k].label;
+    b.addEventListener('click', () => play(k));
+    controls.appendChild(b); buttons[k] = b;
+  });
+
+  // API untuk website: window.Karakter.play('wave') atau postMessage({action:'wave'})
+  // ---- Pasang properti ke tangan / kepala (helm proyek, remote, pesawat kertas, resume) ----
+  const SLOTS = {
+    head: { node: () => head, pos: [0, 1.3, 0.02], scale: 1.25 },
+    handR: { node: () => armR.hand, pos: [0, -0.14, 0.06], scale: 1 },
+    handL: { node: () => armL.hand, pos: [0, -0.14, 0.06], scale: 1 }
+  };
+  function attach(obj, slot, opt) {
+    const sl = SLOTS[slot]; if (!sl || !obj) return;
+    sl.node().add(obj);
+    const p = (opt && opt.pos) || sl.pos; obj.position.set(p[0], p[1], p[2]);
+    obj.scale.setScalar((opt && opt.scale) || sl.scale);
+    if (opt && opt.rot) obj.rotation.set(opt.rot[0], opt.rot[1], opt.rot[2]);
+  }
+  function detach(obj, keepWorld) {
+    if (!obj || !obj.parent) return;
+    if (keepWorld) { obj.updateMatrixWorld(); const m = obj.matrixWorld.clone(); scene.attach ? scene.attach(obj) : scene.add(obj); obj.matrix.copy(m); obj.matrix.decompose(obj.position, obj.quaternion, obj.scale); }
+    else obj.parent.remove(obj);
+  }
+  function slotWorldPosition(slot) { const v = new THREE.Vector3(); (SLOTS[slot] ? SLOTS[slot].node() : root).getWorldPosition(v); return v; }
+  window.Karakter = { play, stop, attach, detach, slotWorldPosition, group: root, actions: Object.keys(ACTIONS) };
+  window.addEventListener('message', (e) => {
+    const a = e.data && (typeof e.data === 'string' ? e.data : e.data.action);
+    if (a === 'stop') stop(); else if (typeof a === 'string') play(a);
+  });
+
+  // ---------- Input ----------
+  const canvas = renderer.domElement;
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true; dragX = e.clientX; dragMoved = 0;
+    canvas.classList.add('dragging');
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - dragX; dragX = e.clientX; dragMoved += Math.abs(dx);
+    userRotY += dx * 0.012;
+  });
+  const endDrag = () => {
+    if (dragging && dragMoved < 6) play(['wave', 'nod', 'jump', 'thumbs'][Math.floor(Math.random() * 4)]);
+    dragging = false; canvas.classList.remove('dragging');
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', () => { dragging = false; canvas.classList.remove('dragging'); });
+  // Posisi kursor disimpan dalam piksel; arah pandang dihitung relatif ke posisi kepala di layar
+  const mouse = { x: 0, y: 0, active: false };
+  window.addEventListener('pointermove', (e) => {
+    const r = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.active = true;
+  });
+  document.addEventListener('pointerleave', () => { mouse.active = false; });
+  const headScreen = new THREE.Vector3();
+  function updateLookTarget() {
+    if (!mouse.active) { look.tx = 0; look.ty = 0; return; }
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    face.getWorldPosition(headScreen); headScreen.project(camera);
+    const hx = (headScreen.x * 0.5 + 0.5) * w, hy = (-headScreen.y * 0.5 + 0.5) * h;
+    look.tx = Math.max(-1, Math.min(1, (mouse.x - hx) / (w * 0.45)));
+    look.ty = Math.max(-1, Math.min(1, -(mouse.y - hy) / (h * 0.45)));   // positif = atas, negatif = bawah
+  }
+
+  function resize() {
+    const w = stage.clientWidth || window.innerWidth, h = stage.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    const dist = camera.aspect < 0.8 ? 10.5 * Math.min(1.9, 0.8 / camera.aspect) : 10.5;
+    camera.position.set(0, 2.05, dist);
+    camera.lookAt(LOOK_AT);
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Loop ----------
+  function frame() {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const t = clock.elapsedTime;
+    const P0 = idlePose(reduceMotion ? 0 : t);
+    let out = P0, env = 0;
+
+    if (current) {
+      const A = ACTIONS[current], lt = t - curStart;
+      if (!A.loop && lt >= A.dur) { current = null; refreshButtons(); }
+      else {
+        const P1 = Object.assign({}, P0); P1.spin = 0;
+        A.fn(lt, P1);
+        const inT = A.inT || (A.loop ? 0.45 : 0.35), outT = A.outT || 0.45;
+        env = A.loop ? smooth(0, inT, lt) : smooth(0, inT, lt) * (1 - smooth(A.dur - outT, A.dur, lt));
+        out = {};
+        for (const k in P0) out[k] = lerp(P0[k], P1[k], env);
+        out.rootRotY += P1.spin;
+      }
+    }
+    if (fadeFrom) {
+      const f = smooth(0, (current && ACTIONS[current].inT) || 0.45, t - fadeStart);
+      if (f >= 1) fadeFrom = null;
+      else for (const k in out) out[k] = lerp(fadeFrom[k], out[k], f);
+    }
+    lastOut = Object.assign({}, out);
+
+    // Kepala mengikuti kursor
+    updateLookTarget();
+    const k = 1 - Math.exp(-dt * 6);
+    look.x += (look.tx - look.x) * k; look.y += (look.ty - look.y) * k;
+    const lw = 1 - 0.75 * env;
+    const down = Math.max(0, -look.y), up = Math.max(0, look.y);
+    out.headY += look.x * 0.45 * lw;
+    out.headX += (down * 0.55 - up * 0.3) * lw;          // menunduk lebih dalam daripada mendongak
+    out.torsoX += down * 0.1 * lw;                        // badan ikut sedikit condong saat menunduk
+    out.torsoY += look.x * 0.08 * lw;
+
+    // Kedip
+    let blink = 1;
+    if (t > nextBlink) {
+      const b = (t - nextBlink) / 0.14;
+      if (b >= 1) nextBlink = t + 2.2 + Math.random() * 3; else blink = 1 - Math.sin(b * Math.PI) * 0.92;
+    }
+    eyes.forEach((e) => {
+      e.scale.y = blink;
+      // bola mata ikut melirik ke arah kursor
+      e.position.set(e.userData.base.x + look.x * 0.018, e.userData.base.y + look.y * 0.022, e.userData.base.z);
+    });
+
+    if (!dragging) userRotY *= Math.exp(-dt * 1.2);
+    if (AUTO && !current && t > nextAuto) {
+      const pool = ['wave', 'nod', 'think', 'thumbs', 'beckon', 'point', 'jump'];
+      play(pool[Math.floor(Math.random() * pool.length)]);
+      nextAuto = t + 7 + Math.random() * 5;
+    }
+
+    applyPose(out);
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  if (START !== 'none' && !reduceMotion) setTimeout(() => play(START), 700);
+})();
+</script>
+</body>
+</html>
