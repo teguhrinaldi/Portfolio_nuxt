@@ -1,5 +1,5 @@
 // Set Products — porting dari 3d-asset/products/products-3d.html.
-// Dinding 12 TV retro (naik dari balik panggung, tune-in dari semut-semut), remote, pukulan, masuk ke layar.
+// Dinding TV retro (naik dari balik panggung, tune-in dari semut-semut), remote, pukulan, masuk ke layar.
 // Tidak diporting: renderer/kamera (kamera diatur director lewat cameraFor()), latar, lantai, panggung pratinjau,
 // lampu global. Video demo dibuat saat TV pertama kali aktif dan hanya diputar untuk TV yang aktif.
 import * as THREE from 'three';
@@ -28,6 +28,9 @@ export function createProductsSet(options = {}) {
   const L = PRODUCTS_LAYOUT;
   const reduceMotion = !!options.reducedMotion;
   const PRODUCTS = (options.products || []).map((p, i) => ({ ...p, color: p.color || SCREEN_COLORS[i % 3] }));
+  const rows = Math.max(1, Math.ceil(PRODUCTS.length / L.cols));
+  // Fit extra rows into the original three-row stage framing.
+  const tvScale = Math.min(1, 3 / rows);
   const group = new THREE.Group(); group.name = 'productsSet';
   const lights = new THREE.Group(); lights.name = 'productsLights';
 
@@ -80,7 +83,7 @@ export function createProductsSet(options = {}) {
     t.encoding = THREE.sRGBEncoding; return t;
   }
 
-  // ---------- Dinding 12 TV ----------
+  // ---------- Dinding TV ----------
   const wall = new THREE.Group(); group.add(wall);
   const tvs = [];
   const screenGeo = (() => { const g = new THREE.PlaneGeometry(1.02, 0.8, 16, 8); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, 0.03 - (x * x * 0.03 + y * y * 0.04)); } g.computeVertexNormals(); return g; })();
@@ -88,8 +91,9 @@ export function createProductsSet(options = {}) {
   const knobGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.06, 20);
   PRODUCTS.forEach((p, i) => {
     const c = i % L.cols, r = Math.floor(i / L.cols);
-    const home = new THREE.Vector3((c - (L.cols - 1) / 2) * L.gapX, L.wallY + 0.58 + (2 - r) * L.gapY, L.wallZ + (r - 1) * 0.06);
+    const home = new THREE.Vector3((c - (L.cols - 1) / 2) * L.gapX, L.wallY + (0.58 + (rows - 1 - r) * L.gapY) * tvScale, L.wallZ + (r - (rows - 1) / 2) * 0.06);
     const g = new THREE.Group(); g.position.copy(home); g.rotation.set(0, (c - 1.5) * -0.05, ((i * 37) % 7 - 3) * 0.006); wall.add(g);
+    g.scale.setScalar(tvScale);
     mesh(bodyGeo, M.body, g);
     mesh(bezelGeo, M.bezel, g, [-0.18, 0, 0.33]);
     const scr = new THREE.MeshStandardMaterial({ map: thumb(p, i), emissive: col(0xffffff), emissiveIntensity: 0, roughness: 0.45, metalness: 0 });
@@ -101,7 +105,7 @@ export function createProductsSet(options = {}) {
     [0.24, -0.08].forEach((y) => mesh(knobGeo, M.copper, g, [0.58, y, 0.36], [Math.PI / 2, 0, 0]));
     mesh(new THREE.BoxGeometry(0.16, 0.03, 0.02), M.rim, g, [0.58, -0.33, 0.37], null, null, true);
     if (r === 0) { [-0.25, 0.25].forEach((dx) => mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.7, 6), M.copper, g, [dx * 0.6, 0.85, 0], [0, 0, dx * 1.6])); }
-    if (r === 2) [-0.55, 0.55].forEach((x) => mesh(new THREE.BoxGeometry(0.18, 0.12, 0.4), M.wood, g, [x, -0.63, 0]));
+    if (r === rows - 1) [-0.55, 0.55].forEach((x) => mesh(new THREE.BoxGeometry(0.18, 0.12, 0.4), M.wood, g, [x, -0.63, 0]));
     tvs.push({ g, home, screen, scr, stMat, thumbTex: scr.map, videoUrl: p.video || null, video: null, tune: 0, shake: -9, paused: false });
   });
 
@@ -164,7 +168,7 @@ export function createProductsSet(options = {}) {
     tvs.forEach((tv, i) => {
       const c = i % L.cols, r = Math.floor(i / L.cols);
       // naik dari balik panggung, baris bawah dulu
-      const p = clamp01((nt - revealT0 - (2 - r) * 0.15 - c * 0.05) / 0.8);
+      const p = clamp01((nt - revealT0 - (rows - 1 - r) * 0.15 - c * 0.05) / 0.8);
       let y = -5 * (1 - (reduceMotion ? (p > 0 ? 1 : 0) : easeOutBack(p)));
       if (sinkT0 != null) { const q = clamp01((nt - sinkT0 - r * 0.08) / 0.8); y -= 5.5 * q * q; }
       tv.g.position.set(tv.home.x, tv.home.y + y, tv.home.z);

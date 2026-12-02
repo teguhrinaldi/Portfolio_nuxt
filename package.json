@@ -10,7 +10,8 @@
 		"postinstall": "nuxt prepare",
 		"video:capture": "node video/capture.mjs",
 		"video:compose": "node video/compose.mjs",
-		"video": "node video/capture.mjs && node video/compose.mjs"
+		"video": "node video/capture.mjs && node video/compose.mjs",
+		"test": "node --test tests/browser/*.test.mjs"
 	},
 	"dependencies": {
 		"@tailwindcss/vite": "^4.3.3",

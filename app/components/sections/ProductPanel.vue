@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Overlay Products: judul section (kiri atas), panel produk yang difokus, dan layar penutup saat LIVE DEMO.
-type Product = { name: string; title: string; link: string | null };
+type Product = { name: string; title: string; link: string | null; demoLabel?: string };
 
 const props = defineProps<{
 	products: Product[];
@@ -41,7 +41,7 @@ const product = () => props.products[props.panel.index];
 				</button>
 				<button type="button" class="pp-btn" data-testid="product-hit" @click="emit('hit')">HIT ME</button>
 				<button type="button" class="pp-btn pp-btn--accent" :disabled="!product()!.link" data-testid="product-demo" @click="emit('demo')">
-					LIVE DEMO ↗
+					{{ product()!.demoLabel ?? 'LIVE DEMO' }} ↗
 				</button>
 			</div>
 		</section>
@@ -61,7 +61,7 @@ const product = () => props.products[props.panel.index];
 				:href="entering.link"
 				target="_blank"
 				rel="noopener"
-			>OPENING LIVE DEMO ↗</a>
+			>OPEN {{ products[entering.index]?.demoLabel ?? 'LIVE DEMO' }} ↗</a>
 		</div>
 	</Transition>
 </template>

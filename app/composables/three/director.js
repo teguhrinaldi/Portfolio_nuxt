@@ -298,6 +298,8 @@ export function createDirector({ character, stage, cat, sets, data, lights = {},
   function catOnTv() {
     const tv = productsSet.tvGroup(CAT.tv);
     tv.add(cat.group);
+    // TV rows can scale down; the cat keeps its normal world-space size.
+    cat.group.scale.setScalar(1 / tv.getWorldScale(v1).x);
     cat.group.position.set(...CAT.tvSeat); cat.group.rotation.set(0, 0.3, 0); catYawTarget = null;
     cat.setLookTarget(null); cat.setMode('idle', { instant: true });
   }

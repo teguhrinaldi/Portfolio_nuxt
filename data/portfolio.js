@@ -14,6 +14,10 @@ import noireVideo from '../app/assets/images/Product/noire/noire-trailer.mp4';
 import syntraVideo from '../app/assets/images/Product/syntra/demo-trailer.mp4';
 import vantaVideo from '../app/assets/images/Product/vanta/01-product-trailer.mp4';
 import veloraVideo from '../app/assets/images/Product/velora/demo-trailer.mp4';
+import peopleosVideo from '../app/assets/images/Product/peopleos/peopleos-demo.mp4';
+import inspectlyVideo from '../app/assets/images/Product/inspectly/inspectly-demo.mp4';
+import taskoraVideo from '../app/assets/images/Product/taskora/taskora-preview-60fps.mp4';
+import kivraVideo from '../app/assets/images/Product/kivra/kivra-preview-60fps.mp4';
 
 export const PROFILE = {
   name: 'Teguh Rinaldi',
@@ -58,9 +62,13 @@ export const ABOUT = {
   caption: "TEGUH RINALDI / '26"
 };
 
-// ---------- Projects (9 papan di panggung putar) ----------
+// ---------- Projects (papan di panggung putar) ----------
 // status: 'IN PROGRESS' | 'SHIPPED'. color = warna papan sebelum thumbnail selesai dimuat.
 export const PROJECTS = [
+  { name: 'PeopleOS', team: 'Workforce & HR Management', year: '2026', type: 'FLUTTER · LARAVEL', status: 'SHIPPED', thumbnail: '/images/peopleos/hero.png', link: 'https://github.com/teguhrinaldi/peopleOS', color: '#223c36' },
+  { name: 'Taskora', team: 'AI Workflow Automation', year: '2026', type: 'NEXT.JS · AI', status: 'SHIPPED', thumbnail: '/images/taskora/workspace.png', link: 'https://taskora-ai-workflow-automation.vercel.app/', color: '#474dd9' },
+  { name: 'Inspectly', team: 'Inspection & Field Reporting', year: '2026', type: 'FLUTTER · LARAVEL', status: 'SHIPPED', thumbnail: '/images/inspectly/hero.png', link: 'https://github.com/teguhrinaldi/Inspectly', color: '#20374a' },
+  { name: 'Kivra', team: 'AI Knowledge Assistant', year: '2026', type: 'NEXT.JS · RAG', status: 'SHIPPED', thumbnail: '/images/kivra/workspace.png', link: 'https://kivra-ai-knowledge-assistant.vercel.app/', color: '#474dd9' },
   { name: 'E-OS (Outsource Monitoring)', team: 'KAI Group Team', year: '2025', type: 'WEB APP', status: 'IN PROGRESS', thumbnail: '/images/E-OS/E-OS.jpeg', link: null, color: '#2F2A6E' },
   { name: 'ITMS', team: 'Internal Team', year: '2025', type: 'WEB APP', status: 'SHIPPED', thumbnail: '/images/Itms/Itms.jpeg', link: null, color: '#1D1917' },
   { name: 'Portal Internhub', team: 'Internship Portal', year: '2025', type: 'WEB APP', status: 'SHIPPED', thumbnail: '/images/internhub-portal/Internhub.png', link: null, color: '#7A3A1A' },
@@ -76,9 +84,13 @@ export const PROJECTS_LABEL = '( 02 ) — SELECTED WORK';
 // Papan angka split-flap: [angka (satu digit, ditampilkan dengan "+"), label]
 export const STATS = [['3', 'YEARS OF FRONTEND ENGINEER'], ['3', 'COMPANY WORK WITH'], ['8', 'PROJECTS WORKED ON']];
 
-// ---------- Products (dinding 12 TV) ----------
+// ---------- Products (dinding TV) ----------
 // thumbnail: null = layar menampilkan nama produk. video diputar hanya saat TV aktif.
 export const PRODUCTS = [
+  { name: 'PeopleOS', title: 'PeopleOS — Workforce & HR Management System', thumbnail: '/images/peopleos/hero.png', video: peopleosVideo, link: 'https://github.com/teguhrinaldi/peopleOS', demoLabel: 'SOURCE CODE' },
+  { name: 'Taskora', title: 'Taskora — AI Workflow Automation', thumbnail: '/images/taskora/workspace.png', video: taskoraVideo, link: 'https://taskora-ai-workflow-automation.vercel.app/' },
+  { name: 'Inspectly', title: 'Inspectly — Inspection & Field Reporting System', thumbnail: '/images/inspectly/hero.png', video: inspectlyVideo, link: 'https://github.com/teguhrinaldi/Inspectly', demoLabel: 'SOURCE CODE' },
+  { name: 'Kivra', title: 'Kivra — AI Knowledge Assistant', thumbnail: '/images/kivra/workspace.png', video: kivraVideo, link: 'https://kivra-ai-knowledge-assistant.vercel.app/' },
   { name: 'ARCANA', title: 'ARCANA — Architecture Studio Website Template Nextjs', thumbnail: null, video: arcanaVideo, link: 'https://arcana-architecture.netlify.app/' },
   { name: 'ATELIER', title: 'ATELIER — Editorial Fashion House Template Nextjs', thumbnail: null, video: atelierVideo, link: 'https://atelier-fashionhouse.netlify.app/' },
   { name: 'AZURA', title: 'AZURA — Cinematic Resort & Hotel Website Template Nextjs', thumbnail: null, video: azuraVideo, link: 'https://azura-hotel.netlify.app/' },

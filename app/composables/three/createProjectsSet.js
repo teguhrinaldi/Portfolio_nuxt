@@ -25,6 +25,7 @@ export function createProjectsSet(options = {}) {
   const STATS = options.stats || [];
   const reduceMotion = !!options.reducedMotion;
   const N = PROJECTS.length, STEP = Math.PI * 2 / N, RING = PROJECTS_LAYOUT.ring;
+  const boardScale = Math.min(1, (2 * RING * Math.sin(Math.PI / N) - 0.08) / 1.85);
 
   const group = new THREE.Group(); group.name = 'projectsSet';
   const curtainGroup = new THREE.Group(); curtainGroup.name = 'velvetCurtain';
@@ -96,6 +97,7 @@ export function createProjectsSet(options = {}) {
     const a = i * STEP;
     const pivot = new THREE.Group(); pivot.rotation.y = a; tt.add(pivot);
     const g = new THREE.Group(); g.position.z = RING; pivot.add(g);            // menghadap keluar lingkaran
+    g.scale.setScalar(boardScale);
     mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.05, 28), M.dark, g, [0, 0.025, 0]);          // kaki tatakan
     mesh(new THREE.CylinderGeometry(0.05, 0.055, 1.3, 10), M.wood, g, [0, 0.67, -0.04]);        // tiang
     const board = new THREE.Group(); board.position.y = 1.95; board.rotation.x = -0.06; g.add(board);

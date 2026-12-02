@@ -328,6 +328,10 @@ onMounted(async () => {
 				contact: contMod.createContactSet({ socials: DATA.CONTACT.socials, reducedMotion: reduceMotion }),
 			};
 			cat.group.visible = false;
+			// Keep lazy scenery out of the opening while textures are still loading.
+			// syncSets cannot manage visibility until world is assigned below.
+			for (const set of Object.values(sets)) set.group.visible = false;
+			sets.projects.curtain.visible = false;
 			scene.add(cat.group, sets.about.group, sets.projects.group, sets.projects.curtain, sets.products.group, sets.contact.group);
 			// lampu khusus set selalu di scene (intensitas 0 saat tidak aktif) → shader tidak dikompilasi ulang saat pindah section
 			scene.add(sets.projects.lights, sets.products.lights, sets.contact.lights);
