@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Projects 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#f4e6d8; --pill:rgba(40,24,16,.72); --pill-border:#5a3520; --accent:#ff6a1a; color-scheme:dark; }
+  html, body { margin:0; height:100%; }
+  body { background:#0b0706; color:var(--ink); font-family:"Outfit", system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; } #stage canvas { display:block; width:100%; height:100%; cursor:grab; touch-action:pan-y; }
+  #stage canvas.drag { cursor:grabbing; }
+  .controls { position:fixed; right:18px; bottom:calc(18px + env(safe-area-inset-bottom, 0px)); display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; max-width:calc(100% - 36px); }
+  .controls button { font:inherit; font-size:14px; font-weight:600; color:var(--ink); background:var(--pill); border:1px solid var(--pill-border); border-radius:999px; padding:9px 16px; cursor:pointer; }
+  .controls button:hover { border-color:var(--accent); } .controls button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .readout { position:fixed; left:18px; bottom:calc(18px + env(safe-area-inset-bottom, 0px)); font-family:"DM Mono", ui-monospace, monospace; font-size:13px; letter-spacing:.12em; color:#b9a796; }
+  body.noui .controls, body.noui .readout { display:none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="readout" id="readout">01 / 09</div>
+<div class="controls">
+  <button type="button" data-a="prev" aria-label="Proyek sebelumnya">&lsaquo;</button>
+  <button type="button" data-a="next" aria-label="Proyek berikutnya">&rsaquo;</button>
+  <button type="button" data-a="spin">Putar kencang</button>
+  <button type="button" data-a="flaps">Papan angka</button>
+  <button type="button" data-a="curtain">Tirai</button>
+  <button type="button" data-a="flyOut">Terbangkan</button>
+  <button type="button" data-a="flyIn">Turunkan</button>
+  <button type="button" data-a="auto">Putar otomatis</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  // ?ui=0 sembunyikan tombol · ?auto=1 putar otomatis saat diam · ?stage=0 tanpa panggung pratinjau
+  const params = new URLSearchParams(location.search);
+  if (params.get('ui') === '0') document.body.classList.add('noui');
+  const SHOW_STAGE = params.get('stage') !== '0';
+  const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof THREE === 'undefined') return;
+
+  // ---------- Data proyek: ganti nama, warna, dan thumbnail sesuai project Anda ----------
+  const PROJECTS = [
+    { name: 'E-OS (Outsource Monitoring)', color: '#2F2A6E' },
+    { name: 'ITMS', color: '#1D1917' },
+    { name: '[PROJECT 03]', color: '#7A3A1A' },
+    { name: '[PROJECT 04]', color: '#5E4130' },
+    { name: '[PROJECT 05]', color: '#2B2725' },
+    { name: '[PROJECT 06]', color: '#4D2A18' },
+    { name: '[PROJECT 07]', color: '#94603A' },
+    { name: '[PROJECT 08]', color: '#3A3533' },
+    { name: '[PROJECT 09]', color: '#B4521F' }
+  ];
+  const STATS = [['3', 'YEARS OF FRONTEND ENGINEER'], ['3', 'COMPANY WORK WITH'], ['8', 'PROJECTS WORKED ON']];
+  const N = PROJECTS.length, STEP = Math.PI * 2 / N, RING = 3.05;
+
+  // ---------- Renderer (sama dengan panggung-3d.html) ----------
+  const stageEl = document.getElementById('stage');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.95;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stageEl.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 100);
+  const LOOK = new THREE.Vector3(0, 2.05, 0);
+
+  // ---------- Material & helper ----------
+  const col = (h) => new THREE.Color(h).convertSRGBToLinear();
+  function canvasTex(w, h, draw, rep) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); }
+    return t;
+  }
+  const fiber = canvasTex(256, 256, (g, w, h) => {
+    const img = g.createImageData(w, h);
+    for (let i = 0; i < img.data.length; i += 4) { const v = 110 + Math.random() * 40; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+  }, 2);
+  const felt = (hex, o) => new THREE.MeshStandardMaterial(Object.assign({ color: col(hex), roughness: 0.95, bumpMap: fiber, bumpScale: 0.012 }, o || {}));
+  const M = {
+    dark: felt(0x2a221f), darker: felt(0x1c1614), top: felt(0x3a2a20), rim: felt(0xe2702a, { roughness: 0.7 }),
+    copper: new THREE.MeshStandardMaterial({ color: col(0xd88a4e), roughness: 0.45, metalness: 0.35 }),
+    wood: felt(0xc98552, { roughness: 0.75 }), tile: felt(0x161210), hat: felt(0xff6a1a, { roughness: 0.55 }),
+    velvet: felt(0x4a1d12, { roughness: 1 }), velvetDark: felt(0x2c110b, { roughness: 1 }),
+    floor: felt(0x0e0907, { roughness: 1 }), stone: felt(0x332b27)
+  };
+  function mesh(geo, mat, parent, pos, rot, scl, noShadow) {
+    const m = new THREE.Mesh(geo, mat);
+    if (pos) m.position.set(pos[0], pos[1], pos[2]); if (rot) m.rotation.set(rot[0], rot[1], rot[2]); if (scl) m.scale.set(scl[0], scl[1], scl[2]);
+    m.castShadow = !noShadow; m.receiveShadow = true; parent.add(m); return m;
+  }
+  function roundRect(w, h, r) {
+    const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+    s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r);
+    s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+    s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+  }
+  const extrude = (shape, depth, bevel) => { const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 24 }); g.translate(0, 0, -depth / 2); return g; };
+  const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const easeOutBack = (p) => { const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2); };
+
+  // ---------- Latar, lantai & cahaya ----------
+  const bd = canvasTex(4, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#080504'); gr.addColorStop(0.6, '#110805'); gr.addColorStop(1, '#2a1206'); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  bd.encoding = THREE.sRGBEncoding;
+  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(44, 16), new THREE.MeshBasicMaterial({ map: bd })); backdrop.position.set(0, 7.2, -7); scene.add(backdrop);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(44, 20), M.floor); floor.rotation.x = -Math.PI / 2; floor.position.y = -0.34; floor.receiveShadow = true; scene.add(floor);
+  if (SHOW_STAGE) { const st = new THREE.Group(); st.scale.set(1.24, 1, 0.55); st.position.z = 0.7; scene.add(st); mesh(new THREE.CylinderGeometry(4.0, 4.2, 0.36, 96), M.stone, st, [0, -0.18, 0]); }
+  scene.add(new THREE.HemisphereLight(0xffd2b0, 0x140a06, 0.35));
+  const key = new THREE.DirectionalLight(0xffe2c8, 0.85); key.position.set(2.5, 7, 9); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -9, right: 9, top: 9, bottom: -2, near: 1, far: 30 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03; scene.add(key);
+  const rimL = new THREE.DirectionalLight(0xff8a3a, 0.7); rimL.position.set(-8, 3, -6); scene.add(rimL);
+  const frontSpot = new THREE.SpotLight(0xffc890, 1.2, 16, 0.32, 0.6, 1.2); frontSpot.position.set(0, 6.5, 7); frontSpot.target.position.set(0, 1.8, RING); scene.add(frontSpot, frontSpot.target);
+
+  // ---------- 1. Panggung putar ----------
+  const turnRoot = new THREE.Group(); scene.add(turnRoot);
+  mesh(new THREE.CylinderGeometry(3.55, 3.68, 0.22, 96), M.darker, turnRoot, [0, 0.11, 0]);
+  const tt = new THREE.Group(); tt.position.y = 0.22; turnRoot.add(tt);       // bagian yang berputar
+  mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.02, 96), M.top, tt, [0, 0.01, 0]);
+  mesh(new THREE.TorusGeometry(3.15, 0.018, 6, 120), M.copper, tt, [0, 0.03, 0], [Math.PI / 2, 0, 0], null, true);
+  mesh(new THREE.CylinderGeometry(0.5, 0.55, 0.07, 40), M.dark, tt, [0, 0.05, 0]);
+  for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; mesh(new THREE.SphereGeometry(0.045, 10, 8), M.copper, tt, [Math.sin(a) * 3.38, 0.04, Math.cos(a) * 3.38], null, null, true); }
+
+  // thumbnail tiruan (diganti gambar asli lewat Projects.setThumbnail)
+  function mockThumb(p, i) {
+    return canvasTex(512, 390, (g, w, h) => {
+      g.fillStyle = p.color; g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(242,242,242,.14)'; g.fillRect(0, 0, w, 44);
+      g.fillStyle = '#ff6a1a'; g.fillRect(34, 84, 110, 18);
+      g.fillStyle = 'rgba(242,242,242,.32)'; g.fillRect(34, 120, 290, 34); g.fillRect(34, 166, 200, 34);
+      g.fillStyle = 'rgba(242,242,242,.18)'; for (let k = 0; k < 3; k++) g.fillRect(34 + k * 150, 236, 130, 96);
+      g.fillStyle = 'rgba(242,242,242,.75)'; g.font = '500 22px "DM Mono", ui-monospace, monospace'; g.fillText(String(i + 1).padStart(2, '0'), 34, 368);
+    });
+  }
+  const standees = [];
+  const screenMats = [];
+  PROJECTS.forEach((p, i) => {
+    const a = i * STEP;
+    const pivot = new THREE.Group(); pivot.rotation.y = a; tt.add(pivot);
+    const g = new THREE.Group(); g.position.z = RING; pivot.add(g);            // menghadap keluar lingkaran
+    mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.05, 28), M.dark, g, [0, 0.025, 0]);          // kaki tatakan
+    mesh(new THREE.CylinderGeometry(0.05, 0.055, 1.3, 10), M.wood, g, [0, 0.67, -0.04]);        // tiang
+    const board = new THREE.Group(); board.position.y = 1.95; board.rotation.x = -0.06; g.add(board);
+    mesh(extrude(roundRect(1.8, 1.42, 0.12), 0.08, 0.025), M.dark, board);
+    const sm = new THREE.MeshStandardMaterial({ map: mockThumb(p, i), roughness: 0.75, emissive: col(0xffffff), emissiveIntensity: 0 });
+    sm.map.encoding = THREE.sRGBEncoding; sm.emissiveMap = sm.map;
+    mesh(new THREE.PlaneGeometry(1.62, 1.24), sm, board, [0, 0, 0.075], null, null, true);
+    screenMats.push(sm);
+    standees.push({ g, board, pivot, base: g.position.clone() });
+  });
+
+  // ---------- 2. Papan angka split-flap ----------
+  function glyphTex(ch) {
+    return canvasTex(160, 200, (g, w, h) => {
+      g.fillStyle = '#161210'; g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, h / 2 - 2, w, 4);
+      g.fillStyle = '#ff6a1a'; g.font = '800 160px "Outfit", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(ch, w / 2, h / 2 + 8);
+    });
+  }
+  const GLYPH = {}; '0123456789+'.split('').forEach((c) => { GLYPH[c] = glyphTex(c); GLYPH[c].encoding = THREE.sRGBEncoding; });
+  function labelTex(text) {
+    const t = canvasTex(1024, 80, (g, w, h) => { g.fillStyle = '#c8b7a6'; g.font = '400 34px "DM Mono", ui-monospace, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text.split('').join(String.fromCharCode(8202)), w / 2, h / 2); });
+    t.encoding = THREE.sRGBEncoding; return t;
+  }
+  const flapRoot = new THREE.Group(); scene.add(flapRoot);
+  const flaps = [];
+  STATS.forEach((s, i) => {
+    const b = new THREE.Group(); b.position.set(-2.9 + i * 2.9, 4.45, -1.6); flapRoot.add(b);
+    mesh(extrude(roundRect(2.5, 1.5, 0.16), 0.1, 0.03), M.dark, b);
+    [-0.95, 0.95].forEach((x) => mesh(new THREE.CylinderGeometry(0.018, 0.018, 4, 6), M.copper, b, [x, 2.75, 0], null, null, true));
+    const tiles = [];
+    [-0.36, 0.36].forEach((x, k) => {
+      const tg = new THREE.Group(); tg.position.set(x, 0.16, 0.12); b.add(tg);
+      const mat = new THREE.MeshStandardMaterial({ map: k ? GLYPH['+'] : GLYPH['0'], roughness: 0.6 });
+      mesh(new THREE.PlaneGeometry(0.62, 0.78), mat, tg, null, null, null, true);
+      tiles.push({ tg, mat });
+    });
+    const lab = new THREE.MeshBasicMaterial({ map: labelTex(s[1]), transparent: true });
+    mesh(new THREE.PlaneGeometry(2.3, 0.18), lab, b, [0, -0.52, 0.12], null, null, true);
+    flaps.push({ b, digit: tiles[0], home: b.position.clone(), value: s[0] });
+  });
+
+  // ---------- 3. Helm proyek (dipasang ke kepala karakter) ----------
+  function makeHardHat() {
+    const h = new THREE.Group();
+    mesh(new THREE.SphereGeometry(0.5, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), M.hat, h, [0, 0, 0], null, [1, 0.82, 1.05]);
+    mesh(new THREE.CylinderGeometry(0.62, 0.64, 0.05, 40), M.hat, h, [0, 0.02, 0.08], null, [1, 1, 1.12]);
+    mesh(new THREE.BoxGeometry(0.1, 0.06, 0.9), M.copper, h, [0, 0.4, 0], [0, 0, 0]).scale.set(1, 1, 1);
+    return h;
+  }
+  const hatDemo = makeHardHat(); hatDemo.position.set(4.6, 1.2, 1.2); hatDemo.visible = false; scene.add(hatDemo);
+
+  // ---------- 4. Tirai beludru utama (pergantian adegan) ----------
+  function velvetPanel(side) {
+    const W = 7.6, H = 9.2, s = new THREE.Shape(), K = Math.PI * 2 / 0.75;
+    const wv = (x) => 0.2 * Math.sin(x * K) + 0.07 * Math.sin(x * K * 0.41 + side);
+    s.moveTo(0, wv(0)); for (let i = 1; i <= 90; i++) { const x = i / 90 * W; s.lineTo(x, wv(x)); }
+    for (let i = 90; i >= 0; i--) { const x = i / 90 * W; s.lineTo(x, wv(x) + 0.12); }
+    const geo = new THREE.ExtrudeGeometry(s, { depth: H, bevelEnabled: false, steps: 1 }); geo.rotateX(-Math.PI / 2); geo.computeVertexNormals();
+    const g = new THREE.Group(); mesh(geo, M.velvet, g, [0, 0, 0]);
+    mesh(new THREE.BoxGeometry(0.16, H, 0.3), M.rim, g, [W - 0.05, H / 2, 0]);
+    mesh(new THREE.BoxGeometry(W, 0.24, 0.32), M.rim, g, [W / 2, 0.12, 0]);
+    if (side > 0) { g.scale.x = -1; }
+    g.position.set(side > 0 ? 7.7 : -7.7, -0.34, 3.6);
+    return { g, closedX: side > 0 ? 7.6 : -7.6, openX: side > 0 ? 15.5 : -15.5, side };
+  }
+  const velvet = [velvetPanel(-1), velvetPanel(1)];
+  velvet.forEach((v) => { v.g.position.x = v.openX; scene.add(v.g); });
+
+  // ---------- State & animasi ----------
+  const clock = new THREE.Clock();
+  let rot = 0, vel = 0, target = 0, dragging = false, lastInput = 0, auto = params.get('auto') === '1';
+  let spinAnim = null, flapAnim = null, curtainAnim = null, flyAnim = { from: 0, to: 0, t0: -9, dur: 1 }, flyState = 0, dropT0 = -9;
+  let curtainClosed = false;
+  const listeners = {};
+  function emit(name, detail) { (listeners[name] || []).forEach((f) => f(detail)); dispatchEvent(new CustomEvent('projects:' + name, { detail })); }
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  function frontIndex(r) { return ((Math.round(-r / STEP) % N) + N) % N; }
+  function goTo(i) { const cur = frontIndex(target); let d = ((i - cur) % N + N) % N; if (d > N / 2) d -= N; target -= d * STEP; lastInput = clock.elapsedTime; }
+  const next = () => goTo((frontIndex(target) + 1) % N), prev = () => goTo((frontIndex(target) + N - 1) % N);
+  function spin(turns) { const t0 = clock.elapsedTime, from = rot, extra = (turns == null ? 1 : turns) * Math.PI * 2 + STEP; spinAnim = { t0, from, to: target - extra, dur: 1.75 }; target -= extra; }
+  function flapTo(values, stagger) { flapAnim = { t0: clock.elapsedTime, values: values || flaps.map((f) => f.value), stagger: stagger == null ? 0.35 : stagger }; }
+  function dropFlaps() { dropT0 = clock.elapsedTime; flapAnim = { t0: clock.elapsedTime + 0.9, values: flaps.map((f) => f.value), stagger: 0.35 }; flaps.forEach((f) => { f.digit.mat.map = GLYPH['0']; }); }
+  function curtain(close) { curtainAnim = { t0: clock.elapsedTime, from: curtainClosed ? 1 : 0, to: close ? 1 : 0, dur: 1.1 }; curtainClosed = !!close; }
+  function flyOut() { flyAnim = { from: flyState, to: 1, t0: clock.elapsedTime, dur: 1.2 }; }
+  function flyIn() { flyAnim = { from: flyState, to: 0, t0: clock.elapsedTime, dur: 1.2, back: true }; }
+  function setThumbnail(i, url) {
+    new THREE.TextureLoader().load(url, (t) => {
+      t.encoding = THREE.sRGBEncoding;
+      const a = t.image.width / t.image.height, box = 1.62 / 1.24;
+      if (a > box) { t.repeat.set(box / a, 1); t.offset.set((1 - box / a) / 2, 0); } else { t.repeat.set(1, a / box); t.offset.set(0, (1 - a / box) / 2); }
+      screenMats[i].map = t; screenMats[i].emissiveMap = t; screenMats[i].needsUpdate = true;
+    });
+  }
+  window.Projects = {
+    group: turnRoot, flaps: flapRoot, curtains: velvet.map((v) => v.g), goTo, next, prev, spin, flapTo, dropFlaps,
+    curtainClose: () => curtain(true), curtainOpen: () => curtain(false), flyOut, flyIn, setThumbnail,
+    makeHardHat, current: () => frontIndex(target), setAuto: (v) => { auto = !!v; },
+    on(name, fn) { (listeners[name] = listeners[name] || []).push(fn); }
+  };
+  addEventListener('message', (e) => { const a = e.data && e.data.action; if (a && typeof window.Projects[a] === 'function') window.Projects[a](e.data.value); });
+
+  // ---------- Input: drag dengan inersia, scroll, panah, klik papan ----------
+  const cv = renderer.domElement, ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let px = 0, moved = 0, lastX = 0, lastT = 0;
+  cv.addEventListener('pointerdown', (e) => { dragging = true; px = lastX = e.clientX; lastT = performance.now(); moved = 0; vel = 0; spinAnim = null; cv.classList.add('drag'); try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, now = performance.now();
+    rot += dx * 0.006; moved += Math.abs(dx); vel = dx * 0.006 / Math.max(1, now - lastT) * 16;
+    lastX = e.clientX; lastT = now; lastInput = clock.elapsedTime;
+  });
+  cv.addEventListener('pointerup', (e) => {
+    dragging = false; cv.classList.remove('drag');
+    if (moved < 6) {          // klik: putar papan yang diklik ke depan
+      const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const hit = ray.intersectObjects(standees.map((s) => s.board), true)[0];
+      if (hit) { const i = standees.findIndex((s) => s.board === hit.object.parent || s.board === hit.object); if (i >= 0) goTo(i); }
+      return;
+    }
+    target = -Math.round(-(rot + vel * 12) / STEP) * STEP;     // lanjutkan sesuai lemparan lalu kunci ke proyek terdekat
+  });
+  cv.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > 10) { e.deltaY > 0 ? next() : prev(); } }, { passive: true });
+  addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') next(); else if (e.key === 'ArrowLeft') prev(); });
+
+  document.querySelectorAll('.controls button').forEach((b) => b.addEventListener('click', () => {
+    const a = b.dataset.a;
+    if (a === 'flaps') dropFlaps(); else if (a === 'curtain') curtain(!curtainClosed);
+    else if (a === 'auto') { auto = !auto; b.textContent = auto ? 'Berhenti otomatis' : 'Putar otomatis'; }
+    else window.Projects[a]();
+  }));
+
+  function resize() {
+    const w = stageEl.clientWidth || innerWidth, h = stageEl.clientHeight || innerHeight;
+    renderer.setSize(w, h, false); camera.aspect = w / h;
+    const dist = 13.2 * Math.max(1, (16 / 9) / camera.aspect * 0.62);
+    camera.position.set(0, 2.1, dist); camera.lookAt(LOOK); camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize); resize();
+
+  let lastFront = -1, autoNext = 0;
+  const readout = document.getElementById('readout');
+  function frame() {
+    const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+    // rotasi
+    if (spinAnim) {
+      const p = Math.min(1, (t - spinAnim.t0) / spinAnim.dur);
+      rot = spinAnim.from + (spinAnim.to - spinAnim.from) * (1 - Math.pow(1 - p, 4));
+      if (p >= 1) spinAnim = null;
+    } else if (!dragging) {
+      rot += vel; vel *= Math.pow(0.04, dt);
+      rot += (target - rot) * (1 - Math.exp(-dt * (reduceMotion ? 30 : 6)));
+    }
+    if (auto && !dragging && !spinAnim && t - lastInput > 6 && t > autoNext) { next(); autoNext = t + 3.5; lastInput = t - 6; }
+    tt.rotation.y = rot;
+    const front = frontIndex(dragging ? rot : target);
+    if (front !== lastFront) { lastFront = front; readout.textContent = String(front + 1).padStart(2, '0') + ' / ' + String(N).padStart(2, '0'); emit('change', { index: front, project: PROJECTS[front] }); }
+    // papan terdepan sedikit terangkat & menyala lembut
+    standees.forEach((s, i) => {
+      const w = Math.abs(wrap(rot + i * STEP)), f = Math.max(0, 1 - w / 0.35);
+      s.g.position.y = f * 0.12 + Math.sin(t * 1.4 + i) * 0.01;
+      screenMats[i].emissiveIntensity = 0.12 * f;
+    });
+    // terbang ke atas / turun (papan proyek & papan angka)
+    const fp = Math.min(1, (t - flyAnim.t0) / flyAnim.dur);
+    flyState = flyAnim.from + (flyAnim.to - flyAnim.from) * (flyAnim.back ? easeOutBack(fp) : fp * fp);
+    standees.forEach((s, i) => { const d = Math.max(0, Math.min(1, flyState * 1.3 - (i % 4) * 0.08)); s.g.position.y += d * 9; });
+    const drop = 7 * (1 - easeOutBack(Math.min(1, Math.max(0, (t - dropT0) / 0.9))));
+    flaps.forEach((f, i) => { f.b.position.y = f.home.y + flyState * 7 + (t - dropT0 < 0.9 ? drop : 0) + Math.sin(t * 1.1 + i) * 0.02; f.b.rotation.z = Math.sin(t * 0.9 + i) * 0.01; });
+    // angka berputar lalu berhenti
+    if (flapAnim) {
+      let done = true;
+      flaps.forEach((f, i) => {
+        const lt = t - flapAnim.t0 - i * flapAnim.stagger;
+        if (lt < 0) { done = false; return; }
+        if (lt < 0.9) { done = false; const k = Math.floor(lt * 9); f.digit.mat.map = GLYPH[String((k + i * 3 + 1) % 10)]; f.digit.tg.rotation.x = -Math.sin(((lt * 9) % 1) * Math.PI) * 0.9; }
+        else { f.digit.mat.map = GLYPH[String(flapAnim.values[i])]; f.digit.tg.rotation.x = 0; }
+      });
+      if (done) flapAnim = null;
+    }
+    // tirai
+    if (curtainAnim) {
+      const p = Math.min(1, (t - curtainAnim.t0) / curtainAnim.dur), e = smooth(0, 1, p), v = curtainAnim.from + (curtainAnim.to - curtainAnim.from) * e;
+      velvet.forEach((c) => { c.g.position.x = c.openX + (c.closedX - c.openX) * v; });
+      if (p >= 1) { emit(curtainAnim.to ? 'curtainClosed' : 'curtainOpened', {}); curtainAnim = null; }
+    }
+    hatDemo.rotation.y = t * 0.6;
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  setTimeout(() => flapTo(), 500);
+})();
+</script>
+</body>
+</html>

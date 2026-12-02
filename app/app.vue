@@ -2,17 +2,12 @@
 	<div class="App" data-testid="portfolio-root">
 		<div class="grain" />
 
-		<Nav />
-
+		<!--
+			Satu dunia panggung 3D: opening → About → Projects → Products → Contact semuanya berada di StageCanvas.
+			Navigasi hanya lewat bubble "Where to next?" (dan hash URL).
+		-->
 		<main>
-			<Hero />
-
-			<About />
-			<Stats />
-			<Projects />
-			<Products />
+			<StageCanvas />
 		</main>
-
-		<Footer />
 	</div>
 </template>

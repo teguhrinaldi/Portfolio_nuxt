@@ -22,3 +22,8 @@ logs
 .env
 .env.*
 !.env.example
+
+# Video promo: shot sementara & laporan capture (video akhir di video/out/*.mp4 ikut di-commit)
+video/out/shots
+video/out/capture-*
+video/out/*-preview.mp4
